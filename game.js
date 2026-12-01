@@ -117,10 +117,10 @@
   const gRoot = el('g', {}, svg);
   el('rect', { x: -3000, y: -3000, width: 9000, height: 9000, fill: 'url(#seaP)' }, gRoot);
   el('path', { d: allLand, fill: '#AAAA55', stroke: '#000', 'stroke-width': 1.2, 'vector-effect': 'non-scaling-stroke' }, gRoot);
-  el('path', { d: landD, fill: 'url(#landP)' }, gRoot);
+  const landFill = el('path', { d: landD, fill: 'url(#landP)' }, gRoot);
   const tileLon = (x) => (x / 64) * 360 - 180, tileLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 64))) * 180) / Math.PI;
   const gTer = el('g', { 'clip-path': 'url(#land)', 'pointer-events': 'none', style: 'mix-blend-mode:multiply' }, gRoot);
-  el('image', { href: 'hillshade.webp', x: X(tileLon(50)), y: Y(tileLat(20)), width: X(tileLon(59)) - X(tileLon(50)), height: Y(tileLat(28)) - Y(tileLat(20)), preserveAspectRatio: 'none', opacity: 0.5, style: 'filter:contrast(1.3)' }, gTer);
+  const hillImg = el('image', { href: 'hillshade.webp', x: X(tileLon(50)), y: Y(tileLat(20)), width: X(tileLon(59)) - X(tileLon(50)), height: Y(tileLat(28)) - Y(tileLat(20)), preserveAspectRatio: 'none', opacity: 0.5, style: 'filter:contrast(1.3)' }, gTer);
   el('path', { d: landD, fill: 'url(#landD)', 'pointer-events': 'none' }, gRoot);
   const gSeason = el('g', { 'clip-path': 'url(#land)', 'pointer-events': 'none' }, gRoot);
   const seasonRect = el('rect', { x: -3000, y: -3000, width: 9000, height: 9000, fill: 'none' }, gSeason);
@@ -143,6 +143,14 @@
   const gRiv = el('g', { 'pointer-events': 'none' }, gRoot);
   for (const r of BASE.riversKo || []) for (const l of r.l) el('path', { d: 'M' + l.map((p) => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L'), fill: 'none', stroke: '#5555FF', 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke' }, gRiv);
   for (const r of BASE.rivers) for (const l of r.l) el('path', { d: 'M' + l.map((p) => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L'), fill: 'none', stroke: '#5555FF', 'stroke-width': r.sr <= 6 ? 2.2 : 1.5, 'vector-effect': 'non-scaling-stroke' }, gRiv);
+  // hand-painted relief layer (art/map_painted.webp, world coords x -950..1750, y 296..2240); procedural map stays as fallback
+  const PAINT = { x: -950, y: 296, w: 2700, h: 1944 };
+  const gPaint = el('g', { 'pointer-events': 'none', class: 'paint' }, gRoot);
+  if (!Q.has('basemap') && !Q.has('nopaint')) {
+    const pimgEl = new Image();
+    pimgEl.onload = () => { el('image', { href: 'art/map_painted.webp', x: PAINT.x, y: PAINT.y, width: PAINT.w, height: PAINT.h, preserveAspectRatio: 'none' }, gPaint); svg.classList.add('painted'); gStamp.style.display = 'none'; gRiv.style.display = 'none'; };
+    pimgEl.src = 'art/map_painted.webp';
+  }
   // ruler-coloured borders: each cell's inner edge stroked in the owner's colour
   const gBorder = el('g', { 'clip-path': 'url(#land)', 'pointer-events': 'none' }, gRoot);
   const borderEls = {};
@@ -231,7 +239,7 @@
     if (!S) return;
     for (const r of REG) { const o = own(r.id); borderEls[r.id].line.setAttribute('stroke', FAC[o].color); borderEls[r.id].tint.setAttribute('fill', FAC[o].color); }
     const tint = { 1: ['none', 0], 4: ['#005500', 0.18], 7: ['#AA5500', 0.22], 10: ['#FFFFFF', 0.38] }[month()];
-    seasonRect.setAttribute('fill', tint[0]); seasonRect.setAttribute('opacity', tint[1]);
+    seasonRect.setAttribute('fill', tint[0]); seasonRect.setAttribute('opacity', tint[1]); svg.dataset.season = month();
     gHi.innerHTML = '';
     if (S.sel) {
       const tgt = S.pick ? new Set(S.pick.ids) : null;
@@ -358,11 +366,26 @@
   }
 
   // ══════════ COMMANDS (per general, once a month) ══════════
+  // original command icons (16×16 pixel-style SVG)
+  const ic = (body) => `<svg viewBox="0 0 16 16" width="30" height="30" shape-rendering="crispEdges">${body}</svg>`;
+  const ICON = {
+    이동: ic('<path d="M2 7h8V4l5 4-5 4V9H2z" fill="#FFE08A" stroke="#3a1a00" stroke-width=".8"/>'),
+    전쟁: ic('<path d="M2 2l9 9M14 2L5 11" stroke="#E8E8F0" stroke-width="1.8"/><path d="M10 12l2 2M6 12l-2 2" stroke="#C08020" stroke-width="2"/><path d="M1 1h2v2H1zM13 1h2v2h-2z" fill="#FFE08A"/>'),
+    징병: ic('<path d="M3 9a5 5 0 0110 0v2H3z" fill="#C0C0C8" stroke="#3a1a00" stroke-width=".8"/><path d="M7 1h2v4H7z" fill="#E03030"/><path d="M2 11h12v2H2z" fill="#8a5a20"/>'),
+    훈련: ic('<circle cx="8" cy="8" r="6.5" fill="#F4E6C0" stroke="#3a1a00" stroke-width=".8"/><circle cx="8" cy="8" r="4" fill="#D03030"/><circle cx="8" cy="8" r="1.6" fill="#F4E6C0"/><path d="M8 8l6-6" stroke="#5a3010" stroke-width="1"/>'),
+    개간: ic('<path d="M1 12h14v3H1z" fill="#8a5a20"/><path d="M2 12l3-3h10" stroke="#4fae3a" stroke-width="1.4" fill="none"/><path d="M4 3l6 6" stroke="#C08A40" stroke-width="1.6"/><path d="M9 8l3 0 0 3z" fill="#C0C0C8"/>'),
+    선정: ic('<path d="M2 8h12l-2 6H4z" fill="#C08040" stroke="#3a1a00" stroke-width=".8"/><path d="M3 8c1-4 9-4 10 0" fill="#FFFFFF" stroke="#bbb" stroke-width=".6"/>'),
+    상인: ic('<circle cx="8" cy="8" r="6.5" fill="#E8B830" stroke="#6a4000" stroke-width=".9"/><path d="M6.5 6.5h3v3h-3z" fill="#5a3000"/>'),
+    수색: ic('<circle cx="6.5" cy="6.5" r="4.5" fill="#9fd8ff" stroke="#E8E8F0" stroke-width="1.4"/><path d="M10 10l4.5 4.5" stroke="#8a5a20" stroke-width="2.2"/>'),
+    포상: ic('<path d="M2 7h12v7H2z" fill="#D03030" stroke="#3a1a00" stroke-width=".8"/><path d="M7 7h2v7H7zM2 5h12v2H2z" fill="#FFD84A"/><path d="M5 3c1-1 3 1 3 2-2 0-3-1-3-2zM11 3c-1-1-3 1-3 2 2 0 3-1 3-2z" fill="#FFD84A"/>'),
+    외교: ic('<path d="M3 2h9v12H3z" fill="#F4E6C0" stroke="#5a3010" stroke-width=".8"/><path d="M2 1h11v2H2zM2 13h11v2H2z" fill="#8a5a20"/><path d="M5 5h5M5 7h5M5 9h4" stroke="#3a3a3a" stroke-width=".8"/><circle cx="10" cy="11" r="1.3" fill="#D03030"/>'),
+    휴식: ic('<circle cx="7" cy="8" r="6" fill="#FFE08A" stroke="#6a4000" stroke-width=".8"/><circle cx="10" cy="6" r="5" fill="#5a2e12"/><path d="M12 11h1v1h-1zM14 13h1v1h-1z" fill="#FFFFFF"/>'),
+  };
   const CMDS = [['1', '이동'], ['2', '전쟁'], ['3', '징병'], ['4', '훈련'], ['5', '개간'], ['6', '선정'], ['7', '상인'], ['8', '수색'], ['9', '포상'], ['10', '외교'], ['0', '휴식']];
   function openCmd(g) {
     const s = gstat(g), pid = s.loc, p = S.prov[pid];
     win(`<img src="${pimg(g)}"><span><span class="cy">${g.name}</span>님, 명령은? <small>${R[pid].no}.${R[pid].n} · 금 ${p.gold} · 쌀 ${p.rice}</small></span>`,
-      `<div class="cmdg">${CMDS.map(([n, t]) => `<button class="mb" data-c="${t}"><i>${n}</i>${t}</button>`).join('')}</div>`);
+      `<div class="cmdg tiles">${CMDS.map(([n, t]) => `<button class="tile" data-c="${t}"><i>${n}</i>${ICON[t] || ''}<span>${t}</span></button>`).join('')}</div>`);
     $('winBox').querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => runCmd(g, b.dataset.c)));
   }
   function done(g, msg, cls) { gstat(g).acted = true; closeWin(); if (msg) toast(msg, cls); render(); }
@@ -954,6 +977,17 @@
   window.__game = { get S() { return S; }, R, GEN, NB, syncGenerals, render, endMonth, forceEnd, autoplay, war, selectProv, openCmd, gensIn, provSol, leader, runEvents, startMonth };
 
   // ══════════ BOOT ══════════
+  // debug: ?basemap=1&x=&y=&w=&h= draws only sea/land/coast/rivers/hillshade for a viewBox (used to make painted tiles)
+  if (Q.has('basemap')) {
+    document.body.classList.add('basemap');
+    for (const g of [gBorder, gRoad, gHi, gFx, gCity, gStamp, gSeason]) g.style.display = 'none';
+    landFill.setAttribute('fill', '#A9B67A'); hillImg.setAttribute('opacity', '1'); hillImg.setAttribute('style', 'filter:contrast(1.9) brightness(1.05)');
+    const hi = new Image(); hi.onload = () => setTimeout(() => (window.__basemapReady = true), 300); hi.src = 'hillshade.webp';
+    if (typeof gPaint !== 'undefined' && gPaint) gPaint.style.display = 'none';
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('viewBox', `${+Q.get('x') || 0} ${+Q.get('y') || 0} ${+Q.get('w') || 1024} ${+Q.get('h') || 1024}`);
+    return;
+  }
   (function titleArt() { const img = new Image(); img.onload = () => { $('titleArt').src = 'art/title.png'; $('titleArt').style.display = 'block'; }; img.src = 'art/title.png'; })();
   document.documentElement.style.setProperty('--key', `url("${A.keyFrameURL()}")`);
   if (Q.has('r')) { try { const r = JSON.parse(atob(decodeURIComponent(Q.get('r')))); $('intro').classList.remove('show'); newGame(r.f in D.SIDES ? r.f : 'goguryeo'); syncGenerals(true); render(); jump('home'); showResult(r, false); } catch (e) { intro(); } }
