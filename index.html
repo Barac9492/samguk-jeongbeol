@@ -5,65 +5,65 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>삼국 정벌</title>
 <meta property="og:title" content="삼국 정벌 · 598년, 어느 나라로 천하를 칠까">
-<meta property="og:description" content="한반도 시간지도 위에서 고구려·신라·백제 중 하나로 금성, 평양, 장안을 노려라.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;700;900&display=swap" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet">
+<meta property="og:description" content="고구려·신라·백제 중 하나로 금성, 평양, 장안을 노려라. 달마다 장수에게 명령하는 옛 전략 게임.">
 <link href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=3">
+<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
-<svg id="map"></svg>
-
-<header id="top">
-  <div class="r1"><b id="yearT">598년</b><span id="turnT"></span><span class="sp"></span><span class="pill">곡식 <b id="grainT">0</b></span><span class="pill ap" id="apT"></span></div>
-  <div class="goal" id="goalT"></div>
-</header>
-<div id="adv" class="off"></div>
-<button id="mapB" aria-label="지도 이동">지도 ▾</button>
-<div id="mapMenu"><button data-v="home">우리 전선</button><button data-v="kor">한반도</button><button data-v="liao">요동</button><button data-v="china">중원</button></div>
-<div id="ebar"><span>적의 차례</span><button id="ebFast">2배속</button><button id="ebSkip">건너뛰기</button></div>
-
-<div id="toasts"></div>
-
-<section id="panel">
-  <div id="pInfo"></div>
-  <div id="pActs"></div>
-  <div class="row2">
-    <button id="farmB" class="act sm">둔전 <small>곡식 +30</small></button>
-    <button id="endB" class="end">턴 종료 ▸</button>
+<div id="app">
+  <header id="top">
+    <div id="dateT" class="datebox">598년 1월 <span>봄</span></div>
+    <div class="tr"><div id="rulerT"></div><div id="turnT"></div></div>
+  </header>
+  <div id="mapWrap">
+    <svg id="map"></svg>
+    <div id="adv" class="off"></div>
+    <button id="mapB">지도 ▾</button>
+    <div id="mapMenu"><button data-v="home">우리 전선</button><button data-v="kor">한반도</button><button data-v="liao">요동</button><button data-v="china">중원</button></div>
+    <div id="ebar"><span>적의 차례</span><button id="ebFast">2배속</button><button id="ebSkip">건너뛰기</button></div>
+    <div id="toasts"></div>
   </div>
-</section>
-
-<div id="sheet" class="modal"><div class="box" id="sheetBox"></div></div>
-<div id="eventM" class="modal"><div class="box ev" id="eventBox"></div></div>
-
-<div id="intro" class="modal show">
-  <div class="box intro">
-    <div class="kick">598년 · 수 문제의 고구려 원정</div>
-    <h1>삼국 정벌</h1>
-    <p class="one">나라를 골라라. 668년 전에 적의 도읍을 차지하면 승리, 내 도읍을 잃으면 끝.</p>
-    <div id="sides"></div>
-    <p class="hint">한 턴 = 몇 년 · 턴마다 명령 3번 · 지도는 끌고 두 손가락으로 확대</p>
-  </div>
+  <section id="panel">
+    <div id="pInfo"></div>
+    <div class="pwin"><div id="prompt"></div><div id="pBtns"></div></div>
+  </section>
 </div>
 
-<div id="endM" class="modal"><div class="box result" id="endBox"></div></div>
+<div id="winM" class="modal"><div class="box w9" id="winBox"></div></div>
+<div id="ynM" class="modal ctr"><div class="box w9 yn" id="ynBox"></div></div>
+<div id="defM" class="modal"><div class="box w9 compact" id="defBox"></div></div>
+<div id="eventM" class="modal"><div class="box w9 ev" id="eventBox"></div></div>
+
+<div id="intro" class="modal show full">
+  <div class="title keyframe">
+    <img id="titleArt" alt="" style="display:none">
+    <h1>삼국 정벌 <small>598 – 668</small></h1>
+    <div id="sides"></div>
+    <div class="ask">나라를 고르시오 (1-3)? <span class="cur">▮</span></div>
+    <p class="hint">달마다 성의 장수에게 명령 · 지도는 끌고 두 손가락으로 확대</p>
+  </div>
+</div>
+<div id="endM" class="modal ctr"><div class="box w9 result" id="endBox"></div></div>
+
 <div id="battle">
-  <div id="bTop"></div>
-  <div id="bStrip"></div>
   <div id="bField"><canvas id="bCv"></canvas><div id="bTip"></div></div>
-  <div id="bLog"></div>
-  <div id="bBtns" class="bbtns"></div>
+  <div id="bPanel">
+    <div id="bSide"></div>
+    <div id="bLog"></div>
+    <div id="bMenu"></div>
+  </div>
   <div id="bWipe"></div>
   <div id="bResult"></div>
+  <div id="bYN"></div>
   <div id="bDuelM"><div id="bDuelBox"></div></div>
 </div>
 <div id="dbg"></div>
 
 <script src="base.js?v=1"></script>
-<script src="data.js?v=1"></script>
-<script src="battle.js?v=3"></script>
-<script src="game.js?v=3"></script>
+<script src="data.js?v=4"></script>
+<script src="art.js?v=4"></script>
+<script src="battle.js?v=4"></script>
+<script src="game.js?v=4"></script>
 </body>
 </html>
