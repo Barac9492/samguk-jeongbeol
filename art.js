@@ -82,5 +82,36 @@
     </svg>`;
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
   }
-  window.Art = { EGA, KCOL, face, pimg, unitSprite, castleSprite, fireSprite, keyFrameURL, hash };
+  // 영걸전-style squad: 3-4 foot soldiers + a mounted general for named leaders. Drawn in "pixel units".
+  function squad(ctx, cx, cy, s, colors, general, t, phase, flash, dir, count) {
+    const u = Math.max(1, s / 22), [dark, light] = flash ? ['#FFFFFF', '#FFFFFF'] : colors;
+    ctx.save(); ctx.translate(Math.round(cx), Math.round(cy)); if (dir < 0) ctx.scale(-1, 1);
+    const P = (a, b, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(a * u), Math.round(b * u), Math.ceil(w * u), Math.ceil(h * u)); };
+    const bob = (k) => (Math.sin(t / 230 + phase + k) > 0.6 ? -1 : 0);
+    const soldier = (x, y, k) => {
+      const b = bob(k); y += b;
+      P(x - 1.5, y + 5.5, 4, 1, 'rgba(0,0,0,.35)');                 // shadow
+      P(x, y + 3, 1, 2.5, '#2a2018'); P(x + 1.6, y + 3, 1, 2.5, '#2a2018'); // legs
+      P(x - 0.4, y - 0.6, 3.2, 3.8, light); P(x - 0.4, y + 1.6, 3.2, 0.8, dark); // body + belt
+      P(x + 0.2, y - 2.6, 2, 2, '#F0B880');                          // face
+      P(x - 0.2, y - 3.6, 2.8, 1.4, dark); P(x + 0.9, y - 4.4, 0.6, 0.9, '#FFE08A'); // helmet + crest
+      P(x + 3.1, y - 6.5, 0.6, 10, '#B8B8C0'); P(x + 2.9, y - 7.4, 1, 1.2, '#FFFFFF'); // spear
+    };
+    const n = count || (general ? 3 : 4);
+    const spots = [[-7, -3], [-2, -5], [3, -3], [-4, 1], [1, 2]];
+    for (let i = 0; i < n; i++) soldier(spots[i][0] + (general ? -2 : 0), spots[i][1] + (general ? -1 : 0), i);
+    if (general) {
+      const b = bob(9);
+      P(1, 6.6 + b, 10, 1, 'rgba(0,0,0,.35)');
+      P(2, 1 + b, 8, 3.6, '#7A4A22'); P(2, 1 + b, 8, 0.8, '#A06A36');   // horse body
+      P(9, -1.2 + b, 2.4, 3, '#7A4A22'); P(10.6, -0.6 + b, 1.2, 1, '#2a1a10'); // head
+      P(2.4, 4.6 + b, 1, 2.2, '#4a2a12'); P(4.4, 4.6, 1, 2.2, '#4a2a12'); P(7.4, 4.6 + b, 1, 2.2, '#4a2a12'); P(9, 4.6, 1, 2.2, '#4a2a12');
+      P(1.2, 1.4 + b, 1, 2.8, '#2a1a10');                               // tail
+      P(4.6, -3.2 + b, 3, 4.4, light); P(3.6, -2.4 + b, 1.4, 4, dark);  // rider + cape
+      P(5, -5.4 + b, 2.2, 2.2, '#F0B880'); P(4.6, -6.6 + b, 3, 1.4, '#FFD84A'); P(5.6, -7.6 + b, 0.8, 1, '#FF5555'); // face, gold helmet, plume
+      P(8, -9 + b, 0.6, 9, '#E8E8E8'); P(8.6, -9 + b, 4, 2.6, light); P(8.6, -9 + b, 4, 0.6, '#FFFFFF'); P(8.6, -6.4 + b, 4, 0.5, dark); // banner
+    }
+    ctx.restore();
+  }
+  window.Art = { EGA, KCOL, face, pimg, unitSprite, castleSprite, fireSprite, keyFrameURL, hash, squad };
 })();

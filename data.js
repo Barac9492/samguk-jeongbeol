@@ -54,6 +54,15 @@ window.GAME_DATA = {
   // 한 판 = 핵심 연도 × 계절 달(1·4·7·10월)
   CHAPTERS: [598, 607, 612, 614, 618, 622, 626, 631, 636, 642, 645, 648, 654, 660, 662, 666, 668],
   MONTHS: [1, 4, 7, 10],
+  // city illustration per region (art/city_*.jpg)
+  CITY: {
+    pyongyang: 'goguryeo_capital',
+    nampyong: 'goguryeo_mountain', gungnae: 'goguryeo_mountain', ogol: 'goguryeo_mountain', ansi: 'goguryeo_mountain', yodong: 'goguryeo_mountain', sinseong: 'goguryeo_mountain', bisa: 'goguryeo_mountain', bukhan: 'goguryeo_mountain',
+    okjeo: 'frontier', buyeo: 'frontier', chaek: 'frontier', yeongju: 'frontier', haseulla: 'frontier', gugwon: 'frontier', sabeol: 'frontier', daegaya: 'frontier', wansan: 'frontier', mujin: 'frontier', yuju: 'frontier', hebei: 'frontier', taiyuan: 'frontier',
+    geumseong: 'silla_capital', sabi: 'baekje_capital', ungjin: 'baekje_capital',
+    danghang: 'port', geumgwan: 'port', donglai: 'port',
+    ye: 'tang_capital', bianzhou: 'tang_capital', luoyang: 'tang_capital', changan: 'tang_capital',
+  },
   // playable sides: pitch + win/lose
   SIDES: {
     goguryeo: { pitch: '요동의 성벽으로 수·당 대군을 막고, 남으로 또는 서로 뻗어라.', wins: [['geumseong'], ['changan']], winNames: ['삼한 통일', '중원 정벌'], goal: '금성 또는 장안 점령', view: [120.3, 34.2, 131, 44.6] },

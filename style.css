@@ -267,3 +267,46 @@ body.basemap #app{display:block}body.basemap #mapWrap{position:fixed;inset:0}
 .tile[data-c=전쟁]{background:linear-gradient(180deg,#8a1a1a,#4a0808)}
 #winBox .mb,#ynBox .mb,#defBox .mb,#eventBox .mb{border-color:var(--gold);box-shadow:inset 0 0 0 2px #2a1205}
 #winBox .mb.go,#ynBox .mb.go,#defBox .mb.go,#eventBox .mb.go{background:linear-gradient(180deg,#2a3a9a,#101a5a)}
+
+/* ── v6: city banner in province window ── */
+.cityban{position:relative;margin:-6px -8px 6px;height:118px;overflow:hidden;border-bottom:2px solid var(--gold,#d8a838)}
+.cityban .cbimg{position:absolute;inset:0;background:var(--city) center 55%/cover;image-rendering:auto}
+.cityban::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 35%,rgba(0,0,0,.82));pointer-events:none}
+.cityban[data-season="4"] .cbimg{filter:saturate(1.12)}
+.cityban[data-season="7"] .cbimg{filter:sepia(.32) saturate(1.15) hue-rotate(-8deg)}
+.cityban[data-season="10"] .cbimg{filter:saturate(.35) brightness(1.25) contrast(.85)}
+.cityban .ph{position:absolute;left:8px;right:40px;bottom:6px;z-index:1}
+.cityban .pp{width:46px;height:46px;flex:0 0 46px}
+.cityban .pn{text-shadow:2px 2px 0 #000}.cityban .pr{text-shadow:1px 1px 0 #000;color:#fff}
+.flag{display:inline-block;width:12px;height:16px;margin:0 4px -2px 2px;border:1px solid #000;clip-path:polygon(0 0,100% 0,100% 70%,50% 55%,0 70%)}
+.banT{position:absolute;right:6px;top:6px;z-index:2;min-width:36px;height:30px;background:rgba(0,0,0,.65);color:#fff;border:1px solid var(--gold,#d8a838);font:700 12px Pretendard}
+.cityban.off{height:62px}.cityban.off .cbimg{opacity:.35}
+@media (min-width:900px){.cityban{height:190px}.cityban.off{height:64px}}
+
+/* ── v6: battle unit list + dialogue ── */
+#bUnits{display:flex;gap:5px;overflow-x:auto;padding:4px 6px;scrollbar-width:none}
+#bUnits::-webkit-scrollbar{display:none}
+.ur{flex:0 0 auto;display:grid;grid-template-columns:28px 1fr;grid-template-rows:auto auto auto;column-gap:5px;align-items:center;min-width:128px;min-height:46px;padding:3px 6px 3px 3px;background:#000;border:1px solid #555;color:#fff;text-align:left}
+.ur img{grid-row:1/4;width:28px;height:28px;image-rendering:pixelated;border:1px solid #fff}
+.ur .un{font:700 12px Pretendard;white-space:nowrap}.ur .un em{font:400 11px var(--px);color:var(--y);font-style:normal;margin-right:3px}
+.ur .hb{height:5px;background:#333;display:block}.ur .hb i{display:block;height:100%}
+.ur .us{font:400 11px var(--px)}.ur .us small{color:#888}
+.ur .um{display:none}
+.ur.my{border-color:#fff}.ur.foe{border-color:var(--r)}.ur.on{background:#0000AA}.ur.done{opacity:.5}
+#bTalk{position:absolute;left:6px;right:6px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:9;display:none;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;background:linear-gradient(180deg,#5a0e0e,#2a0404);border:3px solid #d8a838;box-shadow:inset 0 0 0 2px #200000,0 8px 30px rgba(0,0,0,.6);padding:10px;cursor:pointer;animation:up .18s}
+#bTalk.show{display:grid}
+#bTalk img{width:72px;height:72px;image-rendering:pixelated;border:2px solid #fff}
+#bTalk b{font:400 17px var(--px)}#bTalk small{font:500 11px Pretendard;color:#ddd;margin-left:6px}
+#bTalk p{margin:5px 0 0;font:600 15.5px/1.5 Pretendard;color:#FFF4D0}
+#bTalk i{font-style:normal;color:var(--y);align-self:end;animation:blk 1s steps(2) infinite}
+#bWipe .wt small{display:block;font:500 14px Pretendard;color:#fff;text-align:center;margin-top:4px}
+@media (max-width:899px){ .btab{display:none} }
+@media (min-width:900px){
+  #bUnits{flex-direction:column;overflow:auto;max-height:260px}
+  .ur{min-width:0;grid-template-columns:32px 1fr auto;grid-template-rows:auto auto}
+  .ur img{grid-row:1/3;width:32px;height:32px}.ur .hb{grid-column:2/4}.ur .us{grid-column:3;grid-row:1;text-align:right}.ur .um{display:block;grid-column:2;grid-row:3;font:500 10.5px Pretendard;color:#aaa}
+  #bTalk{left:auto;right:370px;width:min(640px,calc(100% - 400px))}
+}
+.bs2{grid-column:1/3;font:500 12px Pretendard;text-align:center}.bs2 b{font:400 13px var(--px)}
+@media (min-width:900px){.bs2{display:none}}
+#bWipe.show{animation:wipeout 1.1s forwards}

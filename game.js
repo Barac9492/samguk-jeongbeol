@@ -31,6 +31,7 @@
   const GEN = Object.fromEntries(D.GENERALS.map(([id, name, f, from, to, war, int, cha, lead, o]) => [id, { id, name, f, from, to, war, int, cha, lead, p: !!o.p, ronin: o.ronin || null, ruler: !!o.ruler }]));
   const SEASON = { 1: '봄', 4: '여름', 7: '가을', 10: '겨울' };
   const pimg = (g) => A.pimg(g);
+  const cityArt = (id) => `art/city_${(D.CITY && D.CITY[id]) || 'frontier'}.jpg`;
 
   // Voronoi cells (for ruler-coloured borders)
   const BB = [[X(105.5), Y(46.4)], [X(131.9), Y(46.4)], [X(131.9), Y(31.2)], [X(105.5), Y(31.2)]];
@@ -69,7 +70,7 @@
   function newGame(P) {
     rng = mulberry(seed);
     S = { P, ci: 0, mi: 0, prov: {}, gen: {}, rel: { goguryeo: 30, silla: 30, baekje: 30, china: 20 }, ally: {}, chinaName: '수', warChina: false,
-      pending: [], report: [], won: 0, lost: 0, sel: null, over: null, busy: false, ansi: false, bond: null, spd: 1, skip: false, log: [] };
+      pending: [], report: [], banOff: (() => { try { return !!localStorage.getItem('samguk_banOff'); } catch (e) { return false; } })(), won: 0, lost: 0, sel: null, over: null, busy: false, ansi: false, bond: null, spd: 1, skip: false, log: [] };
     for (const r of REG) {
       const cap = CAPS.has(r.id);
       S.prov[r.id] = { o: r.o, sol: r.t * 1000, gold: cap ? 600 : 250, rice: cap ? 4000 : 2000, tr: 50, loy: 60, dev: r.o === 'china' ? 55 : 40, f: r.f };
@@ -315,8 +316,10 @@
     const p = S.prov[pid], r = R[pid], o = p.o, mine = o === S.P, gs = gensIn(pid), ld = leader(pid);
     const hid = !mine && !NB[pid].some((n) => own(n.id) === S.P); // far enemy: rough numbers
     const v = (n) => (hid ? '?' : n);
-    box.innerHTML = `<div class="ph"><img class="pp" src="${pimg(ld)}"><div class="pt"><div class="pn"><span class="no">${r.no}</span>${r.n} <small style="color:${FAC[o].color}">${fname(o)}</small></div>
+    box.innerHTML = `<div class="cityban ${S.banOff ? 'off' : ''}" data-season="${month()}" style="--city:url('${cityArt(pid)}')"><div class="cbimg"></div>
+        <div class="ph"><img class="pp" src="${pimg(ld)}"><div class="pt"><div class="pn"><span class="no">${r.no}</span>${r.n} <span class="flag" style="background:${FAC[o].color}"></span><small style="color:${FAC[o].color}">${fname(o)}</small></div>
         <div class="pr"><span class="cc">태수</span> ${ld.name}${CAPS.has(pid) ? ' · <span class="cy">도읍</span>' : ''} · 성곽 ${p.f}단</div></div></div>
+        <button class="banT" id="banT" aria-label="그림 접기">${S.banOff ? '▼ 그림' : '▲'}</button></div>
       <div class="st">
         <div><span class="cc">병사</span><b>${v(provSol(pid))}</b>${bar(provSol(pid), 40000, '#55FFFF')}</div>
         <div><span class="cc">금</span><b>${v(p.gold)}</b>${bar(p.gold, 2000, '#FFFF55')}</div>
@@ -328,6 +331,7 @@
       <table class="gt"><thead><tr><th>장수명</th><th>무력</th><th>지력</th><th>매력</th><th>충성</th><th>병사</th></tr></thead><tbody>
       ${gs.length ? gs.map((g) => { const s = gstat(g); const done = mine && s.acted; return `<tr class="${mine ? 'my' : ''} ${done ? 'done' : ''}" data-g="${g.id}"><td><img src="${pimg(g)}">${g.name}${s.long ? `<small class="cg">${s.long.k}${s.long.left}</small>` : ''}</td><td>${g.war}</td><td>${g.int}</td><td>${g.cha}</td><td class="${s.loyal < 50 ? 'cr' : ''}">${mine ? s.loyal : '-'}</td><td>${v(s.sol)}</td></tr>`; }).join('') : `<tr><td colspan="6" class="none">장수 없음 · 수비병 ${v(p.sol)}</td></tr>`}
       </tbody></table>`;
+    $('banT').onclick = () => { S.banOff = !S.banOff; try { localStorage.setItem('samguk_banOff', S.banOff ? '1' : ''); } catch (e) { /* ignore */ } renderPanel(); };
     box.querySelectorAll('tr[data-g]').forEach((tr) => (tr.onclick = () => { const g = GEN[tr.dataset.g]; if (!mine) return toast(`${g.name} · ${fname(o)}의 장수`); if (gstat(g).acted) return toast(`${g.name}님은 이번 달 명령을 마쳤습니다`); openCmd(g); }));
     renderPrompt();
   }
@@ -541,7 +545,7 @@
     let res;
     if (manual && !AUTO) {
       const C = (f) => fcol(f);
-      res = await window.Battle.open({ rng, pside: af === S.P ? 'att' : 'def', place: R[dst].n, no: R[dst].no, year: year(), month: month(), fort: S.prov[dst].f, sea: isSea(src, dst), p: p0,
+      res = await window.Battle.open({ rng, cityArt: cityArt(dst), pside: af === S.P ? 'att' : 'def', place: R[dst].n, no: R[dst].no, year: year(), month: month(), fort: S.prov[dst].f, sea: isSea(src, dst), p: p0,
         att: { name: fname(af), colors: C(af), tr: S.prov[src].tr, rice, units: att.map((u) => ({ gen: u.gen, sol: u.sol, chief: u.chief })) },
         def: { name: fname(df), colors: C(df), tr: S.prov[dst].tr, rice: Math.max(S.prov[dst].rice, 4000), units: def.map((u) => ({ gen: u.gen, sol: u.sol, chief: u.chief })) } });
       if (res.mode === 'auto') res = autoResult(src, dst, att, def, p0);

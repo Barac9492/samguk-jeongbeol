@@ -71,32 +71,44 @@
   function hexAt(x, y) { let best = null, bd = 1e9; for (let r = 0; r < B.Rw; r++) for (let c = 0; c < B.C; c++) { const p = ctr(c, r), d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < bd) { bd = d; best = { c, r }; } } return bd <= (B.L.R * 1.05) ** 2 ? best : null; }
   function hpath(g, c, r, s = 1) { const p = ctr(c, r), R = B.L.R * s; g.beginPath(); for (let i = 0; i < 6; i++) { const a = Math.PI / 180 * (60 * i - 30); const x = p.x + R * Math.cos(a), y = p.y + R * Math.sin(a); i ? g.lineTo(x, y) : g.moveTo(x, y); } g.closePath(); }
   const hash = (a, b, s) => { let h = (a * 374761393 + b * 668265263 + s * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-  const PAL = { forest: ['#005500', '#00AA00', '#005500'], hill: ['#AA5500', '#AAAA00', '#55AA00'], peak: ['#AA5500', '#555555', '#AA5500'], water: ['#0000AA', '#5555FF', '#0000AA'], gate: ['#AA5500', '#552200', '#AA5500'] };
+  // painted-map palette (matches art/map_painted.webp): base colours + per-hex light from the top-left
+  const PALS = {
+    plain: ['#7DB040', '#6FA236', '#8CBF4A', '#9CC85A', '#5E9230'], forest: ['#2F6A26', '#3C7A2E', '#25581E', '#4A8A36'],
+    hill: ['#8E9A48', '#A0A458', '#7C8A3E', '#B0A868'], peak: ['#8A8278', '#A09A90', '#6E665C', '#C8C2B8'],
+    water: ['#1E3C9C', '#2448B0', '#183290', '#3058C0'], castle: ['#C8B888', '#B8A878', '#D8C898'], gate: ['#8A5A2A', '#6A4220', '#9A6A34'], wall: ['#9A968E', '#7E7A72', '#B0ACA4'],
+  };
+  const shade = (hex, f) => { const n = parseInt(hex.slice(1), 16); const c = (v) => Math.max(0, Math.min(255, Math.round(v * f))); return `rgb(${c(n >> 16 & 255)},${c(n >> 8 & 255)},${c(n & 255)})`; };
   function paint() {
     const { cw, ch, R } = B.L, off = document.createElement('canvas'); off.width = cw; off.height = ch;
-    const g = off.getContext('2d'), px = Math.max(3, Math.round(R / 6)); B.L.px = px;
-    g.fillStyle = '#000'; g.fillRect(0, 0, cw, ch);
+    const g = off.getContext('2d'), px = Math.max(2, Math.round(R / 8)); B.L.px = px;
+    g.fillStyle = '#0a1408'; g.fillRect(0, 0, cw, ch);
     for (let y = 0; y < ch; y += px) for (let x = 0; x < cw; x += px) {
       const h = hexAt(x + px / 2, y + px / 2); if (!h) continue;
-      const t = B.ter[h.r][h.c], n = hash(x / px | 0, y / px | 0, B.seed), bx = (x / px) | 0, by = (y / px) | 0;
-      let col;
-      if (t === 'plain') col = n < 0.5 ? '#55AA00' : n < 0.75 ? '#00AA00' : n < 0.92 ? '#AAAA00' : '#55FF55';
-      else if (t === 'wall') col = by % 2 === 0 || (bx + by) % 3 === 0 ? '#555555' : '#AAAAAA';
-      else if (t === 'castle') col = (bx + by) % 4 === 0 ? '#AA5500' : n < 0.5 ? '#FFFF55' : '#AAAA00';
-      else { const pal = PAL[t]; col = pal[Math.floor(n * pal.length)]; if (t === 'water' && n > 0.9) col = '#FFFFFF'; }
-      g.fillStyle = col; g.fillRect(x, y, px, px);
+      const t = B.ter[h.r][h.c], pal = PALS[t], n = hash(x / px | 0, y / px | 0, B.seed), p = ctr(h.c, h.r);
+      const dx = (x - p.x) / R, dy = (y - p.y) / R;
+      let f = 1 - (dx + dy) * 0.045 + (n - 0.5) * 0.1;                 // light from top-left
+      if (t === 'hill' || t === 'peak') f += -dx * 0.18 - dy * 0.08;      // stronger relief
+      if (t === 'water') f = 1 + Math.sin((x * 0.6 + y * 1.4) / (px * 2.2)) * 0.12;
+      let col = pal[Math.floor(n * pal.length)];
+      if (t === 'wall') { const bx = (x / px) | 0, by = (y / px) | 0; col = by % 3 === 0 || (bx + ((by / 3) | 0) * 2) % 5 === 0 ? '#5E5A54' : col; }
+      if (t === 'castle') { const bx = (x / px) | 0, by = (y / px) | 0; if ((bx + by) % 5 === 0) col = '#9A8A64'; }
+      g.fillStyle = shade(col, f); g.fillRect(x, y, px, px);
     }
     const blk = (x, y, c) => { g.fillStyle = c; g.fillRect(Math.round(x / px) * px, Math.round(y / px) * px, px, px); };
     for (let r = 0; r < B.Rw; r++) for (let c = 0; c < B.C; c++) {
-      const t = B.ter[r][c], p = ctr(c, r);
-      if (t === 'forest') for (const [dx, dy] of [[-0.45, 0.1], [0.4, 0.15], [0, -0.35]]) { const tx = p.x + dx * R, ty = p.y + dy * R; for (let i = 0; i < 4; i++) for (let j = -i; j <= i; j++) blk(tx + j * px, ty + (i - 2) * px, i === 0 ? '#55FF55' : j < 0 ? '#00AA00' : '#005500'); blk(tx, ty + 2 * px, '#552200'); }
-      else if (t === 'hill') for (let i = 0; i < 4; i++) for (let j = -i; j <= i; j++) blk(p.x + j * px, p.y + (i - 1.5) * px, j < 0 ? '#AAAA00' : '#AA5500');
-      else if (t === 'peak') for (let i = 0; i < 6; i++) for (let j = -i; j <= i; j++) blk(p.x + j * px, p.y + (i - 3.2) * px, i < 2 ? '#FFFFFF' : j < 0 ? '#AAAAAA' : '#555555');
-      else if (t === 'gate') { for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) blk(p.x + j * px, p.y + i * px, Math.abs(j) === 2 ? '#555555' : i === 2 ? '#000' : '#AA5500'); }
+      const t = B.ter[r][c], p = ctr(c, r), q = px;
+      if (t === 'forest') for (const [dx, dy] of [[-0.42, 0.18], [0.38, 0.2], [0, -0.3], [-0.05, 0.45]]) {
+        const tx = p.x + dx * R, ty = p.y + dy * R;
+        for (let i = 0; i < 5; i++) for (let j = -Math.ceil(i / 1.5); j <= Math.ceil(i / 1.5); j++) blk(tx + j * q, ty + (i - 3) * q, i === 0 ? '#9AD860' : j < 0 ? '#4E9A3A' : j === 0 ? '#3C8030' : '#24561E');
+        blk(tx, ty + 2 * q, '#4a2a12'); blk(tx + q, ty + 3 * q, 'rgba(0,0,0,.25)');
+      } else if (t === 'hill') for (let i = 0; i < 6; i++) for (let j = -i; j <= i; j++) blk(p.x + j * q, p.y + (i - 2) * q, j < 0 ? '#C0B870' : j === 0 ? '#A8A058' : '#7A7038');
+      else if (t === 'peak') for (let i = 0; i < 9; i++) for (let j = -i; j <= i; j++) blk(p.x + j * q, p.y + (i - 5) * q, i < 3 ? '#FFFFFF' : j < 0 ? '#B8B2A8' : '#6E665C');
+      else if (t === 'gate') { for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) blk(p.x + j * q, p.y + i * q, Math.abs(j) === 3 ? '#5E5A54' : i === 3 ? '#1a1008' : i === -3 ? '#3a2a1a' : '#8A5A2A'); blk(p.x, p.y + 2 * q, '#1a1008'); }
       else if (t === 'castle' && B.main.c === c && B.main.r === r) window.Art.castleSprite(g, p.x, p.y + R * 0.1, R * 1.4, true);
       else if (t === 'castle') window.Art.castleSprite(g, p.x, p.y + R * 0.1, R * 1.2, false);
+      else if (t === 'plain' && hash(c, r, B.seed) < 0.18) { for (let i = -2; i <= 2; i++) for (let j = -3; j <= 3; j++) blk(p.x + j * q, p.y + i * q, (i + j) % 2 ? '#A8C860' : '#8CB04C'); } // field patch
     }
-    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1;
+    g.strokeStyle = 'rgba(0,0,0,.16)'; g.lineWidth = 1;
     for (let r = 0; r < B.Rw; r++) for (let c = 0; c < B.C; c++) { hpath(g, c, r); g.stroke(); }
     B.terrain = off;
   }
@@ -123,7 +135,10 @@
     for (const u of B.units) {
       if (u.sol <= 0 || u.out) continue;
       const p = ctr(u.c, u.r); let ox = 0; if (u.hit && now < u.hit) ox = Math.sin(now / 18) * 4;
-      window.Art.unitSprite(g, p.x + ox, p.y - R * 0.15, R * 1.35, B[u.side].colors, u.chief, u.hit && now < u.hit);
+      let lx = 0, ly = 0; if (u.lunge && now < u.lunge.until) { const k = Math.sin(Math.PI * (1 - (u.lunge.until - now) / 260)); lx = u.lunge.dx * k * R * 0.45; ly = u.lunge.dy * k * R * 0.45; }
+      const dir = u.side === 'att' ? 1 : -1, cnt = Math.max(1, Math.min(u.gen.generic ? 4 : 3, Math.ceil(u.sol / (u.max || u.sol) * (u.gen.generic ? 4 : 3))));
+      window.Art.squad(g, p.x + ox + lx, p.y - R * 0.12 + ly, R * 1.55, B[u.side].colors, !u.gen.generic, now, u.phase || 0, u.hit && now < u.hit, dir, cnt);
+      if (u.chief) { g.fillStyle = '#FFD84A'; g.font = `${Math.max(9, Math.round(R * 0.42))}px Galmuri11, monospace`; g.textAlign = 'center'; g.fillText('將', p.x - R * 0.62 + ox + lx, p.y - R * 0.55 + ly); }
       const label = String(Math.round(u.sol / 100)), fs = Math.max(11, Math.round(R * 0.5));
       g.font = `${fs}px Galmuri11, monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
       const tw = g.measureText(label).width + 6, enemy = u.side !== B.pside;
@@ -167,7 +182,8 @@
     if (tA === 'water') dmg = Math.round(dmg * 0.7);
     dmg = Math.max(50, Math.min(dmg, d.sol)); back = Math.min(back, a.sol);
     d.sol -= dmg; a.sol -= back; a.acted = true; a.moved = true;
-    const now = performance.now(); d.hit = now + 300; if (back) a.hit = now + 300;
+    const now = performance.now();
+    { const pa2 = ctr(a.c, a.r), pd2 = ctr(d.c, d.r), L = Math.hypot(pd2.x - pa2.x, pd2.y - pa2.y) || 1; a.lunge = { until: now + 260, dx: (pd2.x - pa2.x) / L, dy: (pd2.y - pa2.y) / L }; } d.hit = now + 300; if (back) a.hit = now + 300;
     B.fx.push({ c: d.c, r: d.r, txt: '-' + dmg, col: '#FFFF55', t0: now }); if (back) B.fx.push({ c: a.c, r: a.r, txt: '-' + back, col: '#FF5555', t0: now + 120 });
     log(`${a.gen.name}${kind === 'charge' ? ' 돌격!' : tA === 'forest' ? ' 기습!' : ''} → ${d.gen.name} -${dmg}${back ? ` (반격 -${back})` : ''}`);
     if (d.sol <= 0) fall(d);
@@ -183,7 +199,7 @@
     if (!u.gen.generic && !u.fate && B.rng() < 0.45) { u.fate = 'captured'; log(`${u.gen.name} 사로잡힘!`); B.fx.push({ c: u.c, r: u.r, txt: '포로!', col: '#FF55FF', t0: performance.now() }); }
     else if (!u.fate) u.fate = 'routed';
   }
-  function fireAt(u, c, r) {
+  async function fireAt(u, c, r) {
     u.acted = true; u.moved = true;
     if (B.weather === 3) { log('비가 내려 불이 붙지 않는다'); return; }
     if (B.ter[r][c] === 'water') { log('물 위에는 불을 놓을 수 없다'); return; }
@@ -192,6 +208,7 @@
     B.fire.set(K(c, r), { left: 2, seed: Math.random() * 1000 });
     log(`${u.gen.name}의 화계! 불길이 오른다 (바람 ${WIND[B.wind]})`);
     burn(c, r);
+    await talk(u, 'fire');
   }
   function burn(c, r) { const o = unitAt(c, r); if (o) { const d = Math.max(100, Math.round(o.sol * (0.15 + B.rng() * 0.1))); o.sol -= d; o.hit = performance.now() + 300; B.fx.push({ c, r, txt: '-' + d, col: '#FF5555', t0: performance.now() }); log(`${o.gen.name} 부대가 불에 탄다 -${d}`); if (o.sol <= 0) fall(o); } }
   function fireTick() {
@@ -212,19 +229,27 @@
     const chiefDown = (s) => !alive(s).some((u) => u.chief);
     if (!a.length) return end('def', '공격군 전멸');
     if (!d.length) return end('att', '수비군 전멸');
-    if (chiefDown('att')) return end('def', `공격군 총대장 ${B.att.chief.name} 패퇴`);
-    if (chiefDown('def')) return end('att', `수비군 총대장 ${B.def.chief.name} 패퇴`);
-    if (B.castle.every((k) => { const o = unitAt(k.c, k.r); return o && o.side === 'att'; })) return end('att', '성을 모두 점령했다');
+    if (chiefDown('att')) return end('def', `공격군 총대장 ${B.att.chief.name} 패퇴`, 'chief');
+    if (chiefDown('def')) return end('att', `수비군 총대장 ${B.def.chief.name} 패퇴`, 'chief');
+    if (B.castle.every((k) => { const o = unitAt(k.c, k.r); return o && o.side === 'att'; })) return end('att', '성을 모두 점령했다', 'castle');
     return false;
   }
-  function end(winner, why) {
+  function end(winner, why, kind) {
     if (B.over) return true;
     B.over = true; B.sel = null; B.mode = null;
     for (const u of B.units) { if (u.side !== winner && !u.fate && !u.out) { u.fate = 'routed'; u.sol = Math.round(u.sol * 0.5); } }
     const res = { win: winner === 'att', why, mode: 'manual', riceLeft: Math.max(0, Math.round(B.att.rice)), units: B.units.map((u) => ({ side: u.side, genId: u.gen.generic ? null : u.gen.id, sol: Math.max(0, u.sol), fate: u.fate || (u.out ? 'retreat' : 'ok') })) };
     log(why); hud();
-    resultCard(winner, why, res);
+    finale(winner, why, res, kind);
     return true;
+  }
+  async function finale(winner, why, res, kind) {
+    const loser = winner === 'att' ? 'def' : 'att', ch = (s) => B.units.find((u) => u.side === s && u.chief);
+    if (kind === 'castle') await talk(ch(winner), 'castle');
+    else if (kind === 'chief') await talk(ch(loser), 'chiefFall');
+    else if (kind === 'retreat') await talk(ch(loser), 'retreat');
+    else await talk(ch(winner), 'win');
+    if (B) resultCard(winner, why, res);
   }
   function resultCard(winner, why, res) {
     const mine = winner === B.pside;
@@ -232,7 +257,7 @@
     const stamp = caps.length ? `${caps[0]} 사로잡힘!` : winner === 'att' ? '함락!' : '격퇴!';
     const bar = (s) => { const st = B.start[s], now = total(s); return `<div class="rbar"><i style="width:100%" data-to="${Math.max(0, Math.min(100, now / st * 100))}"></i></div><div class="rnum">${st} → ${now}</div>`; };
     const box = $('bResult');
-    box.innerHTML = `<div class="rc"><div class="rtitle ${mine ? 'gw' : 'gl'}">${mine ? '승리' : '패배'}</div>
+    box.innerHTML = `<div class="rc" style="${B.cityArt ? `background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,.86)),url(${B.cityArt}) center/cover` : ''}"><div class="rtitle ${mine ? 'gw' : 'gl'}">${mine ? '승리' : '패배'}</div>
       <div class="rrow"><div><img src="${pimg(B.att.chief)}"><b>${B.att.chief.name}</b><small>공 · ${B.att.name}군</small>${bar('att')}</div>
       <div><img src="${pimg(B.def.chief)}"><b>${B.def.chief.name}</b><small>수 · ${B.def.name}군</small>${bar('def')}</div></div>
       <div class="rwhy">${why} · ${B.day}일째</div><div class="stamp">${stamp}</div>
@@ -241,7 +266,7 @@
     requestAnimationFrame(() => requestAnimationFrame(() => box.querySelectorAll('.rbar i').forEach((i) => (i.style.width = i.dataset.to + '%'))));
     setTimeout(() => { const b = $('bDone'); if (b) { b.style.visibility = 'visible'; b.onclick = () => close(res); } }, B.fast ? 0 : 1500);
   }
-  function close(res) { cancelAnimationFrame(raf); ['battle', 'bResult', 'bDuelM', 'bYN'].forEach((id) => $(id).classList.remove('show')); const d = B.done; B = null; d(res); }
+  function close(res) { cancelAnimationFrame(raf); ['battle', 'bResult', 'bDuelM', 'bYN', 'bTalk'].forEach((id) => $(id).classList.remove('show')); const d = B.done; B = null; d(res); }
 
   function log(m) { B.logs.unshift(m); const el = $('bLog'); if (el) el.innerHTML = B.logs.slice(0, 2).map((x) => `<div>${x}</div>`).join(''); }
   function tip(m, c, r) { const t = $('bTip'); t.textContent = m; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show'); if (c != null) B.bad = { c, r, until: performance.now() + 380 }; }
@@ -271,7 +296,7 @@
       if (B.atkKind === 'volley') volley(u, B.pside); else strike(s, u, B.atkKind === 'charge' ? 'charge' : 'atk');
       B.mode = null; B.tg = []; after(); return;
     }
-    if (s && B.mode === 'fire') { const t = B.tg.find((k) => k.c === h.c && k.r === h.r); if (!t) return tip('붙어 있는 칸에만 불을 놓을 수 있다', h.c, h.r); fireAt(s, h.c, h.r); B.mode = null; after(); return; }
+    if (s && B.mode === 'fire') { const t = B.tg.find((k) => k.c === h.c && k.r === h.r); if (!t) return tip('붙어 있는 칸에만 불을 놓을 수 있다', h.c, h.r); B.mode = null; B.busy = true; fireAt(s, h.c, h.r).then(() => { if (B) { B.busy = false; after(); } }); return; }
     if (u && u.side === B.pside) { if (u.acted) return tip('이미 명령을 마친 부대다', h.c, h.r); return select(u); }
     if (u) return info(u);
     if (s && !B.mode) tip('아래 메뉴에서 명령을 고르세요', h.c, h.r);
@@ -298,35 +323,76 @@
     if (side !== B.pside && !u.gen.generic && !B.duelDone && u.gen.war >= 80 && !B.fast) { const t = fs.find((o) => !o.gen.generic); if (t) { await askDuel(u, t, true); if (!B || B.over) return; fs = adjFoes(u); } }
     if (fs.length && !u.acted) {
       const t = fs.reduce((a, b) => (a.sol <= b.sol ? a : b));
-      if (B.weather !== 3 && u.gen.int >= 85 && B.rng() < 0.25 && B.ter[t.r][t.c] !== 'water') fireAt(u, t.c, t.r);
+      if (B.weather !== 3 && u.gen.int >= 85 && B.rng() < 0.25 && B.ter[t.r][t.c] !== 'water') await fireAt(u, t.c, t.r);
       else strike(u, t, u.gen.war >= 85 && B.rng() < 0.4 ? 'charge' : 'atk');
       await wait(260);
     }
     u.acted = true;
   }
   async function aiPhase(side) { B.busy = true; hud(); for (const u of alive(side)) { await aiUnit(u, side); if (checkOver()) break; } if (B) B.busy = false; }
-  async function delegate() { if (!B || B.busy || B.over) return; B.sel = null; B.busy = true; hud(); for (const u of alive(B.pside)) { if (u.acted) continue; await aiUnit(u, B.pside); if (checkOver()) return; } B.busy = false; endPhase(); }
+  async function delegate() { if (!B || B.busy || B.over) return; B.sel = null; B.busy = true; B.autoTalk = true; hud(); for (const u of alive(B.pside)) { if (u.acted) continue; await aiUnit(u, B.pside); if (checkOver()) return; } B.busy = false; endPhase(); }
   async function endPhase() {
     if (!B || B.over || B.ending) return;
     B.ending = true; B.sel = null; B.mode = null;
     if (B.pside === 'def') await aiPhase('att');
     if (!B.over) await dayEnd();
     if (!B.over && B.pside === 'att') await aiPhase('def'); // next day: defender first
-    if (!B.over) { for (const u of B.units) { u.acted = false; u.moved = false; } const n = nextReady(); B.ending = false; if (n) select(n); else hud(); }
+    if (!B.over) { for (const u of B.units) { u.acted = false; u.moved = false; } const n = nextReady(); B.ending = false; B.autoTalk = false; if (n) select(n); else hud(); }
   }
   async function dayEnd() {
     fireTick(); if (checkOver()) return;
     B.att.rice -= total('att') / 1000 * 12; B.def.rice -= total('def') / 1000 * 12;
-    if (B.att.rice <= 0) { B.att.rice = 0; end('def', '공격군 군량이 떨어져 퇴각'); return; }
+    if (B.att.rice <= 0) { B.att.rice = 0; end('def', '공격군 군량이 떨어져 퇴각', 'retreat'); return; }
     if (B.def.rice <= 0) { B.def.rice = 0; end('att', '수비군 군량이 바닥나 성을 버렸다'); return; }
     B.day++;
-    if (B.day > MAX_DAY) { end('def', '30일을 버텼다. 공격군 철수'); return; }
+    if (B.day > MAX_DAY) { end('def', '30일을 버텼다. 공격군 철수', 'retreat'); return; }
     const w = B.rng(); B.weather = w < 0.45 ? Math.max(0, B.weather - 1) : w < 0.75 ? B.weather : Math.min(3, B.weather + 1);
     if (B.day % 3 === 1) { B.wind = Math.floor(B.rng() * 6); log(`바람이 ${WIND[B.wind]} 쪽으로 바뀌었다`); }
     hud();
   }
 
   // ── Y/N + 일기토 ──
+  // ── 영걸전-style dialogue: flavoured lines, not historical quotations ──
+  const LINES = {
+    start: ['깃발을 높이 들어라. 오늘 이 성을 얻는다!', '진격하라! 물러서는 자는 용서하지 않겠다.', '적의 성벽은 생각보다 낮다. 밀어붙여라!'],
+    startDef: ['성문을 굳게 닫아라. 한 걸음도 내주지 마라!', '성벽이 우리의 방패다. 끝까지 지킨다.', '적은 멀리서 왔다. 지치기를 기다려라.'],
+    fire: ['바람이 우리 편이다. 불을 놓아라!', '불길로 적진을 흩어 버려라!'],
+    duelAsk: ['나와 겨룰 장수는 없느냐!', '장수끼리 승부를 내자. 나서라!'],
+    duelRefuse: ['대장에게 필요한 것은 무력이 아니라 인격이오.', '지금은 칼을 섞을 때가 아니다.', '그런 수에 넘어갈 줄 아느냐.'],
+    chiefFall: ['여기까지인가… 모두 물러나라!', '분하다… 이 빚은 반드시 갚으리라.'],
+    castle: ['성을 차지했다! 우리 깃발을 올려라!', '이 성은 이제 우리 것이다!'],
+    retreat: ['훗날을 도모한다. 물러나라!', '더는 무리다. 군사를 거두어라.'],
+    win: ['적을 물리쳤다. 모두 수고했다!', '이것이 우리의 힘이다!'],
+  };
+  const PERS = {
+    euljimundeok: { startDef: ['싸움은 칼보다 꾀로 이기는 법. 적을 깊이 끌어들여라.'], start: ['지친 적은 한 번에 무너진다. 때가 왔다.'], fire: ['물러나는 척 끌어들인 뒤 불로 쳐라!'], win: ['공은 이미 높으니 그만 돌아가는 것이 어떠한가.'] },
+    yeongaesomun: { start: ['고구려의 칼끝을 보여 주마!'], startDef: ['이 땅에 들어온 자, 살아서 돌아가지 못한다.'], duelAsk: ['내 칼을 받을 자, 앞으로 나와라!'] },
+    yangmanchun: { startDef: ['성 안의 백성이 곧 성벽이다. 끝까지 버텨라!'], win: ['안시성은 무너지지 않는다.'] },
+    kimyusin: { start: ['삼한을 하나로 잇는 길이다. 나아가라!'], duelAsk: ['화랑의 칼을 받아라!'], win: ['하늘이 우리를 돕는다.'] },
+    kimchunchu: { start: ['싸움은 이기고 나서 시작하는 것이다.'], startDef: ['서두르지 마라. 동맹군이 온다.'] },
+    gyebaek: { startDef: ['살아서 욕되느니 싸우다 죽으리라. 결사대여, 버텨라!'], start: ['오천 결사대의 기개를 보여라!'], chiefFall: ['백제여… 내 할 일은 다했다.'] },
+    taizong: { start: ['요동의 성들을 하나씩 거두어 가리라.'], chiefFall: ['이번만은 물러나지만, 다시 오리라.'] },
+    yangdi: { start: ['천자의 대군이다. 작은 나라가 어찌 감히!'], chiefFall: ['이럴 수가… 퇴각하라, 퇴각!'] },
+    uzhongwen: { start: ['별동대는 곧장 평양으로 간다!'] },
+    gwanchang: { duelAsk: ['어리다고 얕보지 마라! 화랑 관창이다!'], start: ['나 혼자라도 적진에 뛰어들겠다!'] },
+    lishiji: { start: ['포위를 좁혀라. 서두를 것 없다.'] },
+    heukchi: { startDef: ['백제의 땅은 아직 끝나지 않았다!'] },
+    jinpyeong: { startDef: ['서라벌을 지켜라. 신라는 쉽게 무너지지 않는다.'] },
+    yeongyang: { startDef: ['요동의 성들이 있는 한 고구려는 버틴다.'] },
+  };
+  function talk(u, kind, text) {
+    if (!B || B.fast || !u) return Promise.resolve();
+    const g = u.gen, pool = (PERS[g.id] && PERS[g.id][kind]) || LINES[kind] || [''];
+    const t = text || pool[Math.floor(Math.random() * pool.length)];
+    return new Promise((res) => {
+      const el = $('bTalk');
+      el.innerHTML = `<img src="${pimg(g)}"><div><b style="color:${B[u.side].colors[1]}">${g.name}</b><small>${B[u.side].name}군</small><p>${t}</p></div><i>▼</i>`;
+      el.classList.add('show');
+      let done = false; const fin = () => { if (done) return; done = true; el.classList.remove('show'); el.onclick = null; res(); };
+      el.onclick = fin;
+      setTimeout(fin, B.busy || B.autoTalk ? 1500 : 6000);
+    });
+  }
   const REFUSE = ['대장에게 필요한 것은 무력이 아니라 인격이오.', '지금은 칼을 섞을 때가 아니다.', '그런 수에 넘어갈 줄 아느냐.'];
   function yn(text) {
     return new Promise((res) => {
@@ -341,14 +407,16 @@
     const me = aiAsks ? d : a;
     if (aiAsks) {
       B.duelOn = true;
+      await talk(a, 'duelAsk');
       const ok = await yn(`<span class="cr">${a.gen.name}</span>이(가) 일기토를 청합니다.<br><span class="cy">${me.gen.name}</span>님, 받겠습니까(Y/N)?`);
       B.duelOn = false;
-      if (!ok) { for (const u of alive(me.side)) u.mor = Math.max(0.6, u.mor - 0.1); log(`${me.gen.name}: "${REFUSE[Math.floor(B.rng() * 3)]}" (사기 하락)`); B.duelDone = true; return; }
+      if (!ok) { const ln = REFUSE[Math.floor(B.rng() * 3)]; for (const u of alive(me.side)) u.mor = Math.max(0.6, u.mor - 0.1); log(`${me.gen.name}: "${ln}" (사기 하락)`); B.duelDone = true; await talk(me, 'duelRefuse', ln); return; }
       await duel(a, d); a.acted = true; return;
     }
     const ok = await yn(`<span class="cy">${a.gen.name}</span>님, <span class="cr">${d.gen.name}</span>에게 일대일 공격을 청하겠습니까(Y/N)?`);
     if (!ok) { hud(); return; }
-    if (d.gen.war < a.gen.war - 8 && B.rng() < 0.6) { log(`${d.gen.name}: "${REFUSE[Math.floor(B.rng() * 3)]}" 일기토 거절 · ${B[d.side].name}군 사기 하락`); for (const u of alive(d.side)) u.mor = Math.max(0.6, u.mor - 0.1); a.acted = true; B.duelDone = true; after(); return; }
+    await talk(a, 'duelAsk');
+    if (d.gen.war < a.gen.war - 8 && B.rng() < 0.6) { const ln = REFUSE[Math.floor(B.rng() * 3)]; log(`${d.gen.name}: "${ln}" 일기토 거절 · ${B[d.side].name}군 사기 하락`); for (const u of alive(d.side)) u.mor = Math.max(0.6, u.mor - 0.1); a.acted = true; B.duelDone = true; await talk(d, 'duelRefuse', ln); after(); return; }
     await duel(a, d); a.acted = true; after();
   }
   const CH = { atk: '공격', def: '방어', sp: '필살' };
@@ -400,9 +468,14 @@
     $('bSide').innerHTML = `<div class="bs1"><span class="cc">${B.no}.${B.place}</span><span>${B.year}년 ${B.month}월</span></div>
       <div class="bs1"><span>${Math.min(B.day, MAX_DAY)}일째 <span class="cr">${B.busy ? '적 행동' : '아침'}</span></span><span><span class="cg">${WEATHER[B.weather]}</span> · 바람 <span class="cy">${WIND[B.wind]}</span></span></div>
       <div class="bvs"><img src="${pimg(B.def.chief)}"><div><span style="color:${B.def.colors[1]}">${B.def.name}군</span><b>VS</b><span style="color:${B.att.colors[1]}">${B.att.name}군</span></div><img src="${pimg(B.att.chief)}"></div>
+      <div class="bs2">총병사 <span class="cc">수</span> <b>${td}</b> · <span class="cc">공</span> <b>${ta}</b> · 군량 <b>${daysA}</b>일분</div>
       <div class="btab"><div class="bh">총대장</div><div><span class="cc">수</span> ${B.def.chief.name}</div><div><span class="cc">공</span> ${B.att.chief.name}</div>
         <div class="bh">총병사수</div><div><span class="cc">수</span> <b>${td}</b></div><div><span class="cc">공</span> <b>${ta}</b></div>
         <div class="bh">군량</div><div><span class="cc">수</span> <b>${Math.round(B.def.rice)}</b></div><div><span class="cc">공</span> <b>${Math.round(B.att.rice)}</b><small> ${daysA}일분</small></div></div>`;
+    const ul = $('bUnits');
+    const list = B.units.filter((u) => u.sol > 0 && !u.out).sort((a, b) => (a.side === B.pside ? 0 : 1) - (b.side === B.pside ? 0 : 1));
+    ul.innerHTML = list.map((u) => { const i = B.units.indexOf(u), mine = u.side === B.pside; return `<button class="ur ${mine ? 'my' : 'foe'} ${u === B.sel ? 'on' : ''} ${mine && u.acted ? 'done' : ''}" data-i="${i}"><img src="${pimg(u.gen)}"><span class="un">${u.chief ? '<em>將</em>' : ''}${u.gen.name}</span><span class="hb"><i style="width:${Math.max(2, u.sol / u.max * 100)}%;background:${B[u.side].colors[1]}"></i></span><span class="us">${u.sol}<small>/${u.max}</small></span><span class="um">사기 ${Math.round(u.mor * 100)}</span></button>`; }).join('');
+    ul.querySelectorAll('.ur').forEach((b) => (b.onclick = () => { const u = B.units[+b.dataset.i]; if (u.side === B.pside && !u.acted && !B.busy && !B.over && !B.duelOn) select(u); else info(u); }));
     const m = $('bMenu');
     if (B.over) { m.innerHTML = ''; return; }
     if (B.busy) { m.innerHTML = '<div class="prompt cy">적군이 움직입니다…</div>'; return; }
@@ -438,16 +511,16 @@
     if (k === '4') { B.subMenu = B.subMenu === 'plot' ? null : 'plot'; B.mode = null; return hud(); }
     if (k === 'p1') { B.subMenu = null; return setMode('fire'); }
     if (k === '5') return info(u);
-    if (k === '6') { const ok = await yn(`${u.gen.name}님, 퇴각하겠습니까(Y/N)?${u.chief ? '<br><span class="cr">총대장이 물러나면 패배</span>' : ''}`); if (ok) { u.out = true; u.fate = 'retreat'; log(`${u.gen.name} 퇴각`); after(); } return; }
+    if (k === '6') { const ok = await yn(`${u.gen.name}님, 퇴각하겠습니까(Y/N)?${u.chief ? '<br><span class="cr">총대장이 물러나면 패배</span>' : ''}`); if (ok) { await talk(u, 'retreat'); u.out = true; u.fate = 'retreat'; log(`${u.gen.name} 퇴각`); after(); } return; }
     if (k === '7') { B.subMenu = null; return setMode('duel'); }
   }
 
   // ── open ──
   function wipe(a, d) {
     if (B.fast) return Promise.resolve();
-    const w = $('bWipe'); w.innerHTML = `<img class="wl" src="${pimg(a)}"><div class="wt">출진!</div><img class="wr" src="${pimg(d)}">`;
+    const w = $('bWipe'); w.style.background = B.cityArt ? `linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.65)),url(${B.cityArt}) center/cover` : '#000'; w.innerHTML = `<img class="wl" src="${pimg(a)}"><div class="wt">출진!<small>${B.no}.${B.place}</small></div><img class="wr" src="${pimg(d)}">`;
     w.classList.remove('show'); void w.offsetWidth; w.classList.add('show');
-    return new Promise((r) => setTimeout(() => { w.classList.remove('show'); r(); }, 650));
+    return new Promise((r) => setTimeout(() => { w.classList.remove('show'); r(); }, 1100));
   }
   function open(cfg) {
     return new Promise((done) => {
@@ -457,16 +530,16 @@
         done, rng: cfg.rng, fast: !!cfg.fast, seed: (cfg.rng() * 1e6) | 0, day: 1, weather: 0, wind: Math.floor(cfg.rng() * 6),
         portrait, C: portrait ? 9 : 13, Rw: portrait ? 12 : 9, fx: [], logs: [], fire: new Map(), units: [], reach: new Map(), tg: [],
         pside: cfg.pside, place: cfg.place, no: cfg.no, year: cfg.year, month: cfg.month, fort: cfg.fort, p: cfg.p,
-        att: { ...cfg.att }, def: { ...cfg.def },
+        att: { ...cfg.att }, def: { ...cfg.def }, cityArt: cfg.cityArt || null,
       };
       B.ter = genMap(cfg.rng, cfg.fort);
       const aSp = portrait ? [[4, 10], [2, 11], [6, 11], [3, 11], [5, 11]] : [[1, 4], [0, 3], [1, 6], [0, 5], [1, 2]];
       const ring = B.castle.map((k) => [k.c, k.r]);
       const dExtra = portrait ? [[2, 3], [6, 3], [4, 4], [1, 2], [7, 2], [3, 5], [5, 5]] : [[9, 3], [9, 5], [8, 4], [10, 2], [10, 6], [7, 3], [7, 5]];
       const dSp = [...ring, ...dExtra].filter(([c, r]) => inb(c, r) && T[B.ter[r][c]].cost < 99);
-      cfg.att.units.slice(0, 5).forEach((x, i) => { const [c, r] = aSp[i]; if (T[B.ter[r][c]].cost >= 5) B.ter[r][c] = 'plain'; B.units.push({ side: 'att', gen: x.gen, sol: x.sol, chief: !!x.chief, c, r, mor: cfg.sea ? 0.85 : 1 }); });
+      cfg.att.units.slice(0, 5).forEach((x, i) => { const [c, r] = aSp[i]; if (T[B.ter[r][c]].cost >= 5) B.ter[r][c] = 'plain'; B.units.push({ side: 'att', gen: x.gen, sol: x.sol, max: x.sol, phase: Math.random() * 6, chief: !!x.chief, c, r, mor: cfg.sea ? 0.85 : 1 }); });
       const seen = new Set(B.units.map((u) => K(u.c, u.r)));
-      cfg.def.units.slice(0, 7).forEach((x) => { const sp = dSp.find(([c, r]) => !seen.has(K(c, r))) || dSp[0]; seen.add(K(sp[0], sp[1])); B.units.push({ side: 'def', gen: x.gen, sol: x.sol, chief: !!x.chief, c: sp[0], r: sp[1], mor: 1 }); });
+      cfg.def.units.slice(0, 7).forEach((x) => { const sp = dSp.find(([c, r]) => !seen.has(K(c, r))) || dSp[0]; seen.add(K(sp[0], sp[1])); B.units.push({ side: 'def', gen: x.gen, sol: x.sol, max: x.sol, phase: Math.random() * 6, chief: !!x.chief, c: sp[0], r: sp[1], mor: 1 }); });
       B.att.chief = B.units.find((u) => u.side === 'att' && u.chief).gen; B.def.chief = B.units.find((u) => u.side === 'def' && u.chief).gen;
       B.start = { att: total('att'), def: total('def') };
       $('bLog').innerHTML = '';
@@ -474,6 +547,8 @@
         B.L = layout(); paint(); loop();
         log(`${cfg.att.name}군이 ${cfg.place}에 쳐들어왔다 · ${cfg.fort ? `성곽 ${cfg.fort}단, 성 ${B.castle.length}칸을 모두 빼앗으면 함락` : '주성을 빼앗으면 함락'}`);
         await wipe(B.att.chief, B.def.chief);
+        hud();
+        if (B && !B.fast) { const ch = (sd) => B.units.find((u) => u.side === sd && u.chief); await talk(ch('att'), 'start'); await talk(ch('def'), 'startDef'); }
         if (B.pside === 'att') { await aiPhase('def'); if (B && !B.over) for (const u of B.units) { u.acted = false; u.moved = false; } }
         if (!B || B.over) return;
         const n = nextReady(); if (n) select(n); else hud();
