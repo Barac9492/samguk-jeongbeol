@@ -1,0 +1,700 @@
+(() => {
+  'use strict';
+  const D = window.GAME_DATA, BASE = window.BASE;
+  const NS = 'http://www.w3.org/2000/svg';
+  const $ = (id) => document.getElementById(id);
+  const Q = new URLSearchParams(location.search);
+  const AUTO = Q.has('autoplay');
+  const DEBUG = Q.has('debug') || AUTO;
+  const SPEED = AUTO ? 0 : 1;
+  let seed = Q.has('seed') ? +Q.get('seed') || 1 : (Math.random() * 1e9) | 0;
+  const mulberry = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  let rng = mulberry(seed);
+  const sleep = (ms) => (SPEED && ms ? new Promise((r) => setTimeout(r, ms * SPEED)) : Promise.resolve());
+
+  // ── projection (same Mercator as the atlas) ──
+  const K = 100;
+  const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * 180 / Math.PI;
+  const X = (lon) => (lon - 115) * K;
+  const Y = (lat) => (merc(48.5) - merc(lat)) * K;
+  const ring = (r) => 'M' + r.map((p) => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L') + 'Z';
+  const countryPath = (codes) => codes.map((c) => (BASE.countries[c] || []).map((poly) => poly.map(ring).join('')).join('')).join('');
+  const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; };
+
+  // ── static data ──
+  const FAC = D.FACTIONS;
+  const REG = D.REGIONS.map(([id, n, lon, lat, o, t, f]) => ({ id, n, lon, lat, o, t, f, x: X(lon), y: Y(lat) }));
+  const R = Object.fromEntries(REG.map((r) => [r.id, r]));
+  const NB = Object.fromEntries(REG.map((r) => [r.id, []]));
+  for (const [a, b] of D.ADJ) { NB[a].push({ id: b, sea: false }); NB[b].push({ id: a, sea: false }); }
+  for (const [a, b] of D.SEA) { NB[a].push({ id: b, sea: true }); NB[b].push({ id: a, sea: true }); }
+  const CAPS = new Set(Object.values(FAC).map((f) => f.cap));
+
+  // Voronoi cells via half-plane clipping in projected space
+  const BB = [[X(105.5), Y(46.4)], [X(131.9), Y(46.4)], [X(131.9), Y(31.2)], [X(105.5), Y(31.2)]];
+  function clipHalf(poly, a, b) {
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, nx = b.x - a.x, ny = b.y - a.y;
+    const side = (p) => (p[0] - mx) * nx + (p[1] - my) * ny; // <=0 keeps a's side
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i], q = poly[(i + 1) % poly.length], sp = side(p), sq = side(q);
+      if (sp <= 0) out.push(p);
+      if ((sp <= 0) !== (sq <= 0)) { const t = sp / (sp - sq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    }
+    return out;
+  }
+  for (const r of REG) {
+    let poly = BB.map((p) => p.slice());
+    for (const o of REG) if (o !== r) poly = clipHalf(poly, r, o);
+    r.cell = 'M' + poly.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('L') + 'Z';
+  }
+
+  // ── state ──
+  let S = null;
+  const year = () => D.YEARS[S.yi];
+  const own = (id) => S.reg[id].o;
+  const fname = (f) => (f === 'china' ? S.chinaName : FAC[f].name);
+  const fcolor = (f) => FAC[f].color;
+  const regionsOf = (f) => REG.filter((r) => S.reg[r.id].o === f).map((r) => r.id);
+  function hostile(a, b) {
+    if (a === b) return false;
+    const pair = (x, y) => (a === x && b === y) || (a === y && b === x);
+    if (a === S.P || b === S.P) {
+      const other = a === S.P ? b : a;
+      if (other === 'china' && S.P !== 'goguryeo' && !S.warChina && (year() < 648 || (S.P === 'silla' && S.allied))) return false;
+      return true;
+    }
+    if (pair('goguryeo', 'silla') || pair('baekje', 'silla') || pair('goguryeo', 'china')) return true;
+    if (pair('china', 'baekje')) return year() >= 648;
+    return false;
+  }
+
+  function newGame(P) {
+    rng = mulberry(seed);
+    S = {
+      P, yi: 0, ap: 3, apMax: 3, grain: 50, chinaName: '수', allied: false, warChina: false,
+      reg: Object.fromEntries(REG.map((r) => [r.id, { o: r.o, t: r.t, f: r.f }])),
+      pending: [], won: 0, lost: 0, taken: 0, sel: null, mode: null, over: null, ansi: false, busy: false,
+    };
+    window.__S = S;
+  }
+
+  // ── combat ──
+  const atkEff = (n, sea) => n * (sea ? 0.75 : 1);
+  function defEff(id) {
+    const r = S.reg[id];
+    let d = r.t * (1 + 0.35 * r.f) * (CAPS.has(id) ? 1.25 : 1);
+    if (id === 'ansi' && S.ansi) d *= 2;
+    return Math.max(d, 0.5);
+  }
+  const odds = (a, d) => (a * a) / (a * a + d * d);
+  const isSea = (a, b) => NB[a].some((n) => n.id === b && n.sea);
+  function preview(src, dst, n) {
+    n = n ?? S.reg[src].t - 1;
+    const A = atkEff(n, isSea(src, dst)), Dd = defEff(dst);
+    return { n, A, D: Dd, p: odds(A, Dd) };
+  }
+  function fight(src, dst, n, forceWin) {
+    const pv = preview(src, dst, n);
+    const a = S.reg[src], d = S.reg[dst];
+    const win = forceWin != null ? forceWin : rng() < pv.p;
+    const attacker = a.o, defender = d.o;
+    a.t -= pv.n;
+    if (win) {
+      const rem = Math.sqrt(Math.max(pv.A * pv.A - pv.D * pv.D, (0.3 * pv.A) ** 2));
+      d.o = attacker; d.t = Math.max(1, Math.round(rem * (pv.n / pv.A)));
+      d.f = Math.max(0, d.f - 1);
+    } else {
+      const rem = Math.sqrt(Math.max(pv.D * pv.D - pv.A * pv.A, (0.3 * pv.D) ** 2));
+      d.t = Math.max(1, Math.round(rem * (d.t / pv.D)));
+      a.t += Math.round(pv.n * 0.15);
+    }
+    a.t = Math.max(a.t, attacker === a.o ? 1 : 0);
+    if (attacker === S.P) { win ? (S.won++, S.taken++) : S.lost++; }
+    if (defender === S.P) { win ? S.lost++ : S.won++; }
+    return { win, p: pv.p, attacker, defender };
+  }
+
+  // ── map rendering ──
+  const svg = $('map');
+  const defs = el('defs', {}, svg);
+  el('path', { d: countryPath(['CHN', 'KOR', 'PRK', 'RUS', 'MNG']) }, el('clipPath', { id: 'land' }, defs));
+  const landD = countryPath(Object.keys(BASE.countries));
+  defs.innerHTML += `<filter id="paper" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 0.45  0 0 0 0 0.38  0 0 0 0 0.28  0 0 0 0.06 0"/><feComposite in2="SourceGraphic" operator="in"/></filter>`;
+  const gRoot = el('g', {}, svg);
+  el('rect', { x: -3000, y: -3000, width: 9000, height: 9000, fill: '#d9e2de' }, gRoot);
+  el('path', { d: landD, fill: '#f1e9d6', stroke: '#b9ab90', 'stroke-width': 0.9, 'vector-effect': 'non-scaling-stroke' }, gRoot);
+  el('path', { d: landD, fill: '#000', filter: 'url(#paper)' }, gRoot);
+  const gCells = el('g', { 'clip-path': 'url(#land)' }, gRoot);
+  const tileLon = (x) => (x / 64) * 360 - 180, tileLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 64))) * 180) / Math.PI;
+  const gTer = el('g', { 'clip-path': 'url(#land)', 'pointer-events': 'none', style: 'mix-blend-mode:multiply' }, gRoot);
+  el('image', { href: 'hillshade.webp', x: X(tileLon(50)), y: Y(tileLat(20)), width: X(tileLon(59)) - X(tileLon(50)), height: Y(tileLat(28)) - Y(tileLat(20)), preserveAspectRatio: 'none', opacity: 0.55 }, gTer);
+  const gRiv = el('g', { 'pointer-events': 'none' }, gRoot);
+  for (const r of BASE.riversKo || []) for (const l of r.l) el('path', { d: 'M' + l.map((p) => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L'), fill: 'none', stroke: '#7fa3b4', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', opacity: 0.7 }, gRiv);
+  for (const r of BASE.rivers) for (const l of r.l) el('path', { d: 'M' + l.map((p) => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L'), fill: 'none', stroke: '#7fa3b4', 'stroke-width': r.sr <= 6 ? 1.2 : 0.9, 'vector-effect': 'non-scaling-stroke', opacity: 0.7 }, gRiv);
+  const gEdges = el('g', { 'pointer-events': 'none', 'clip-path': 'url(#land)' }, gRoot);
+  const gSea = el('g', { 'pointer-events': 'none' }, gRoot);
+  const gFx = el('g', { 'pointer-events': 'none' }, gRoot);
+  const gLbl = el('g', {}, gRoot);
+
+  const cellEls = {};
+  for (const r of REG) cellEls[r.id] = el('path', { d: r.cell, class: 'cell', 'data-rid': r.id, stroke: '#fbf7ee', 'stroke-width': 1.3, 'vector-effect': 'non-scaling-stroke' }, gCells);
+  function seaArc(a, b) { const A = R[a], B = R[b]; const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, dx = B.x - A.x, dy = B.y - A.y; return `M${A.x},${A.y}Q${mx - dy * 0.15},${my + dx * 0.15} ${B.x},${B.y}`; }
+  for (const [a, b] of D.SEA) el('path', { d: seaArc(a, b), fill: 'none', stroke: '#5f8496', 'stroke-width': 1.4, 'stroke-dasharray': '2 5', 'vector-effect': 'non-scaling-stroke', opacity: 0.8 }, gSea);
+
+  let vb = { x: 0, y: 0, w: 1, h: 1 };
+  const W = () => svg.clientWidth, H = () => svg.clientHeight;
+  const upp = () => vb.w / W();
+  const panelH = () => $('panel').offsetHeight;
+  const topH = () => $('top').offsetHeight;
+  function setVB() { svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); }
+  function fit(w, s, e, n) {
+    const x0 = X(w), x1 = X(e), y0 = Y(n), y1 = Y(s);
+    const sw = W() - 16, sh = H() - panelH() - topH() - 16;
+    const sc = Math.max((x1 - x0) / sw, (y1 - y0) / sh);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 + ((panelH() - topH()) / 2) * sc;
+    vb = { w: W() * sc, h: H() * sc, x: cx - (W() * sc) / 2, y: cy - (H() * sc) / 2 };
+    setVB(); drawLabels();
+  }
+  const VIEWS = { kor: [124.3, 34.3, 130.4, 40.4], liao: [119.5, 37.0, 131, 44.6], china: [107.5, 33.3, 125.5, 42.8] };
+  function jump(v) { const b = v === 'home' ? D.SIDES[S.P].view : VIEWS[v]; fit(...b); }
+  document.querySelectorAll('#jump button').forEach((b) => (b.onclick = () => S && jump(b.dataset.v)));
+  function zoomAt(f, sx, sy) {
+    const wx = vb.x + sx * upp(), wy = vb.y + sy * upp();
+    const nw = Math.min(Math.max(vb.w * f, 250), 4000), r = nw / vb.w;
+    vb = { x: wx - (wx - vb.x) * r, y: wy - (wy - vb.y) * r, w: nw, h: vb.h * r };
+    setVB();
+  }
+  let wheelT = 0;
+  svg.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(Math.exp(e.deltaY * 0.0015), e.offsetX, e.offsetY); clearTimeout(wheelT); wheelT = setTimeout(drawLabels, 80); }, { passive: false });
+  const ptrs = new Map(); let gest = null;
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  svg.addEventListener('pointerdown', (e) => {
+    svg.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 1) gest = { type: 'pan', sx: e.clientX, sy: e.clientY, vb: { ...vb }, moved: false };
+    else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gest = { type: 'pinch', d0: dist(a, b), vb: { ...vb }, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, moved: true }; }
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (!ptrs.has(e.pointerId) || !gest) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (gest.type === 'pan' && ptrs.size === 1) {
+      const dx = e.clientX - gest.sx, dy = e.clientY - gest.sy;
+      if (Math.abs(dx) + Math.abs(dy) > 8) gest.moved = true;
+      if (!gest.moved) return;
+      const s = gest.vb.w / W(); vb = { ...gest.vb, x: gest.vb.x - dx * s, y: gest.vb.y - dy * s }; setVB();
+    } else if (gest.type === 'pinch' && ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()];
+      const s0 = gest.vb.w / W(); const wx = gest.vb.x + gest.mx * s0, wy = gest.vb.y + gest.my * s0;
+      const nw = Math.min(Math.max(gest.vb.w * (gest.d0 / Math.max(dist(a, b), 10)), 250), 4000), s1 = nw / W();
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      vb = { w: nw, h: nw * (H() / W()), x: wx - mx * s1, y: wy - my * s1 }; setVB();
+    }
+  });
+  const endPtr = (e) => {
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.delete(e.pointerId);
+    if (gest && gest.type === 'pan' && !gest.moved && e.type === 'pointerup') tapAt(e.clientX, e.clientY);
+    if (ptrs.size === 0) { if (gest && gest.moved) drawLabels(); gest = null; }
+    else if (ptrs.size === 1) { const [p] = [...ptrs.values()]; gest = { type: 'pan', sx: p.x, sy: p.y, vb: { ...vb }, moved: true }; }
+  };
+  svg.addEventListener('pointerup', endPtr); svg.addEventListener('pointercancel', endPtr);
+  window.addEventListener('resize', () => { if (S) jump('home'); });
+  function tapAt(x, y) {
+    if (!S || S.busy || S.over) return;
+    let n = document.elementFromPoint(x, y);
+    while (n && n !== svg && !(n.dataset && n.dataset.rid)) n = n.parentNode;
+    if (n && n.dataset && n.dataset.rid) onRegion(n.dataset.rid); else { S.sel = null; S.mode = null; render(); }
+  }
+
+  function targetsFrom(src) { return NB[src].filter((n) => own(n.id) === S.P || hostile(S.P, own(n.id))); }
+  function drawCells() {
+    for (const r of REG) {
+      const st = S.reg[r.id], c = cellEls[r.id];
+      c.setAttribute('fill', fcolor(st.o));
+      c.setAttribute('fill-opacity', st.o === S.P ? 0.55 : 0.4);
+    }
+    gEdges.innerHTML = '';
+    if (S.sel) {
+      el('path', { d: R[S.sel].cell, fill: 'none', stroke: '#2a2521', 'stroke-width': 3.5, 'vector-effect': 'non-scaling-stroke' }, gEdges);
+      const tg = S.mode === 'march' ? targetsFrom(S.sel) : [];
+      for (const t of tg) el('path', { d: R[t.id].cell, fill: own(t.id) === S.P ? 'rgba(255,255,255,.25)' : 'rgba(178,58,42,.18)', stroke: own(t.id) === S.P ? '#2a2521' : '#b23a2a', 'stroke-width': 3, 'stroke-dasharray': '7 5', class: 'tgt', 'vector-effect': 'non-scaling-stroke' }, gEdges);
+    }
+  }
+  function arrowPath(a, b, bend = 0.12) { const A = R[a], B = R[b]; const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, dx = B.x - A.x, dy = B.y - A.y; return { d: `M${A.x},${A.y}Q${mx - dy * bend},${my + dx * bend} ${B.x},${B.y}`, cx: mx - dy * bend, cy: my + dx * bend }; }
+  function arrowHead(parent, a, b, color, u, bend = 0.12) {
+    const B = R[b], { cx, cy } = arrowPath(a, b, bend); const ang = Math.atan2(B.y - cy, B.x - cx); const L = 13 * u, Wd = 8 * u;
+    const tip = [B.x - Math.cos(ang) * 16 * u, B.y - Math.sin(ang) * 16 * u];
+    const p1 = [tip[0] - Math.cos(ang) * L + Math.sin(ang) * Wd, tip[1] - Math.sin(ang) * L - Math.cos(ang) * Wd];
+    const p2 = [tip[0] - Math.cos(ang) * L - Math.sin(ang) * Wd, tip[1] - Math.sin(ang) * L + Math.cos(ang) * Wd];
+    el('path', { d: `M${tip}L${p1}L${p2}Z`, fill: color }, parent);
+  }
+  function drawLabels() {
+    if (!S) return;
+    const u = upp(); gLbl.innerHTML = '';
+    // pending invasion arrows
+    for (const pl of S.pending) {
+      const from = pickFrom(pl); if (!from) continue;
+      const to = pl.to;
+      el('path', { d: arrowPath(from, to).d, fill: 'none', stroke: '#b23a2a', 'stroke-width': 4, 'stroke-dasharray': '9 6', class: 'tgt', 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none' }, gLbl);
+      arrowHead(gLbl, from, to, '#b23a2a', u);
+      const A = R[from]; const t = el('text', { x: A.x, y: A.y - 24 * u, 'font-size': 12 * u, 'text-anchor': 'middle', fill: '#b23a2a', 'font-weight': 900, 'stroke-width': 3.5 * u, class: 'nm', 'pointer-events': 'none' }, el('g', { class: 'lbl' }, gLbl));
+      t.textContent = `${pl.label} +${pl.add}`;
+    }
+    const showNames = u < 4;
+    const goals = new Set(D.SIDES[S.P].wins.flat());
+    for (const r of REG) {
+      const st = S.reg[r.id];
+      const g = el('g', { class: 'lbl', 'data-rid': r.id, transform: `translate(${r.x},${r.y})`, style: 'cursor:pointer' }, gLbl);
+      const rad = (st.t >= 100 ? 15 : 12.5) * u;
+      el('circle', { r: rad + 6 * u, fill: 'transparent' }, g);
+      if (goals.has(r.id) && st.o !== S.P) el('circle', { r: rad + 5 * u, fill: 'none', stroke: '#b23a2a', 'stroke-width': 2.5 * u, 'stroke-dasharray': `${4 * u} ${3 * u}` }, g);
+      if (r.id === FAC[S.P].cap) el('circle', { r: rad + 5 * u, fill: 'none', stroke: '#2a2521', 'stroke-width': 2.5 * u }, g);
+      el('circle', { r: rad, fill: fcolor(st.o), stroke: '#fbf7ee', 'stroke-width': 2 * u }, g);
+      const t = el('text', { y: 4.6 * u, 'font-size': 13 * u, 'text-anchor': 'middle', class: 'tr' }, g); t.textContent = st.t;
+      if (st.f) { const ft = el('text', { x: rad + 1 * u, y: -rad + 6 * u, 'font-size': 10 * u, 'font-weight': 900, fill: '#2a2521', stroke: '#fbf7ee', 'stroke-width': 3 * u, 'paint-order': 'stroke' }, g); ft.textContent = '▲'.repeat(st.f); }
+      if (showNames || CAPS.has(r.id) || goals.has(r.id) || r.id === S.sel) {
+        const nm = el('text', { y: rad + 12 * u, 'font-size': 11.5 * u, 'text-anchor': 'middle', class: 'nm', 'stroke-width': 3.5 * u }, g);
+        nm.textContent = r.n;
+      }
+    }
+  }
+
+  // ── UI ──
+  function toast(msg, cls = '') {
+    if (AUTO) { if (Q.has('verbose')) console.log('[toast]', msg); return; }
+    const t = document.createElement('div'); t.className = 'toast ' + cls; t.textContent = msg; $('toasts').appendChild(t);
+    setTimeout(() => t.remove(), 3200);
+    while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
+  }
+  const kingOf = (f, y) => { const k = (D.KINGS[f] || []).filter((k) => y >= k[0] && y <= k[1]); return k.length ? k[k.length - 1][2] : ''; };
+  const men = (n) => (n >= 10 ? `${Math.floor(n / 10)}만${n % 10 ? ' ' + (n % 10) + '천' : ''}` : `${n}천`) + ' 명';
+  function renderTop() {
+    $('yearT').textContent = `${year()}년`;
+    $('kingT').textContent = `${kingOf(S.P, year())} · ${S.yi + 1}/${D.YEARS.length}턴`;
+    $('grainT').parentNode.innerHTML = `곡식 <b id="grainT">${S.grain}</b>`;
+    $('apT').innerHTML = '명령 ' + Array.from({ length: S.apMax }, (_, i) => `<i class="${i < S.ap ? '' : 'off'}"></i>`).join('');
+    const sd = D.SIDES[S.P];
+    $('goalT').innerHTML = `목표 <b>${sd.goal}</b> · <b>${FAC[S.P].cap === 'pyongyang' ? '평양' : R[FAC[S.P].cap].n}</b>을 지켜라`;
+  }
+  function renderPanel() {
+    const info = $('pInfo'), acts = $('pActs');
+    acts.innerHTML = '';
+    $('farmB').disabled = S.ap < 1 || S.busy;
+    $('endB').disabled = S.busy;
+    $('endB').classList.toggle('pulse', S.ap === 0 && !S.busy);
+    if (!S.sel) {
+      info.innerHTML = `<div class="tip">${S.ap ? '<b>내 땅</b>을 눌러 징병·축성·진군, <b>적 땅</b>을 눌러 공격.' : '명령을 다 썼다. <b>턴 종료</b>를 눌러라.'}</div>`;
+      return;
+    }
+    const id = S.sel, st = S.reg[id], r = R[id];
+    const tags = [];
+    if (CAPS.has(id)) tags.push('도읍');
+    if (D.SIDES[S.P].wins.flat().includes(id) && st.o !== S.P) tags.push('목표');
+    info.innerHTML = `<h3><span class="sw" style="background:${fcolor(st.o)}"></span>${r.n}<small style="font:600 12px Pretendard;color:#6b625a">${fname(st.o)}${tags.length ? ' · ' + tags.join(' · ') : ''}</small></h3>
+      <div class="meta">병력 ${st.t} (${men(st.t)}) · 성곽 ${st.f ? '▲'.repeat(st.f) : '없음'}${id === 'ansi' && S.ansi ? ' · 방어 ×2' : ''}</div>`;
+    const noAp = S.ap < 1 || S.busy;
+    const B = (label, sub, fn, dis, hot) => { const b = document.createElement('button'); b.className = 'act' + (hot ? ' hot' : ''); b.innerHTML = `${label}<small>${sub}</small>`; b.disabled = !!dis; b.onclick = fn; acts.appendChild(b); };
+    if (st.o === S.P) {
+      if (S.mode === 'march') {
+        info.innerHTML += `<div class="tip" style="color:#b23a2a">점선으로 표시된 이웃 땅을 누르세요 (아군 땅이면 이동)</div>`;
+        B('취소', '진군 취소', () => { S.mode = null; render(); });
+        return;
+      }
+      B('징병', '+5 · 곡식 20', () => act('recruit', id), noAp || S.grain < 20);
+      B('축성', st.f >= 3 ? '최대' : '▲+1 · 곡식 30', () => act('fort', id), noAp || S.grain < 30 || st.f >= 3);
+      B('진군', st.t > 1 ? `병력 ${st.t - 1} 출정` : '병력 부족', () => { S.mode = 'march'; render(); }, noAp || st.t < 2, true);
+    } else {
+      const srcs = NB[id].filter((n) => own(n.id) === S.P && S.reg[n.id].t > 1).map((n) => n.id);
+      if (!hostile(S.P, st.o)) {
+        info.innerHTML += `<div class="tip">${fname(st.o)}와는 지금 싸우지 않는다. 공격하면 전쟁이 시작된다.</div>`;
+      }
+      if (srcs.length) {
+        srcs.sort((a, b) => preview(b, id).p - preview(a, id).p);
+        for (const s of srcs.slice(0, 3)) {
+          const pv = preview(s, id);
+          B(`${R[s].n}에서`, `승률 ${Math.round(pv.p * 100)}%`, () => openOdds(s, id), noAp, pv.p >= 0.5);
+        }
+      } else info.innerHTML += `<div class="tip">붙어 있는 내 땅에 병력이 있어야 공격할 수 있다.</div>`;
+    }
+  }
+  function render() { renderTop(); drawCells(); drawLabels(); renderPanel(); $('jump').style.setProperty('--panelH', panelH() + 'px'); document.documentElement.style.setProperty('--panelH', panelH() + 'px'); }
+
+  async function onRegion(id) {
+    if (S.mode === 'march' && S.sel && S.sel !== id) {
+      const t = targetsFrom(S.sel).find((n) => n.id === id);
+      if (t) {
+        if (own(id) === S.P) return act('move', S.sel, id);
+        return openOdds(S.sel, id);
+      }
+    }
+    S.sel = id; S.mode = null; render();
+  }
+
+  function openOdds(src, dst) {
+    const pv = preview(src, dst), d = S.reg[dst];
+    const pct = Math.round(pv.p * 100);
+    const mods = [];
+    if (isSea(src, dst)) mods.push('바닷길 ×0.75');
+    if (d.f) mods.push(`성곽 ▲${d.f} 방어 ×${(1 + 0.35 * d.f).toFixed(2)}`);
+    if (CAPS.has(dst)) mods.push('도읍 방어 ×1.25');
+    if (dst === 'ansi' && S.ansi) mods.push('안시성 결사항전 ×2');
+    if (!hostile(S.P, d.o)) mods.push(`${fname(d.o)}와 전쟁 시작`);
+    $('sheetBox').innerHTML = `<div class="k" style="font:800 12px Pretendard;color:#b4533c">진군 · 명령 1</div>
+      <div class="vs"><div class="side"><b>${R[src].n}</b><span>${pv.n} 출정</span></div><div class="x">⚔</div><div class="side"><b>${R[dst].n}</b><span>${fname(d.o)} ${d.t}</span></div></div>
+      <div class="big">${pct}%</div><div class="bar"><i style="width:${pct}%"></i></div>
+      <div class="mods">이길 확률 · 실제 전력 ${pv.A.toFixed(1)} 대 ${pv.D.toFixed(1)}${mods.length ? '<br>' + mods.join(' · ') : ''}</div>
+      <div class="btns"><button id="oNo">취소</button><button class="go" id="oGo">공격</button></div>`;
+    $('sheet').classList.add('show');
+    $('oNo').onclick = () => $('sheet').classList.remove('show');
+    $('oGo').onclick = () => { $('sheet').classList.remove('show'); act('attack', src, dst); };
+  }
+
+  async function animBattle(src, dst, color) {
+    if (!SPEED) return;
+    const u = upp();
+    const p = el('path', { d: arrowPath(src, dst).d, fill: 'none', stroke: color, 'stroke-width': 5, 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' }, gFx);
+    const len = p.getTotalLength(); p.style.strokeDasharray = len; p.style.strokeDashoffset = len;
+    p.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: 380, fill: 'forwards' });
+    await sleep(380);
+    const c = el('circle', { cx: R[dst].x, cy: R[dst].y, r: 10 * u, fill: 'none', stroke: color, 'stroke-width': 5 * u }, gFx);
+    c.animate([{ r: 10 * u, opacity: 1 }, { r: 40 * u, opacity: 0 }], { duration: 450 });
+    await sleep(420);
+    p.remove(); c.remove();
+  }
+
+  async function act(kind, a, b) {
+    if (S.busy || S.over || S.ap < 1) return;
+    if (kind === 'recruit') { S.grain -= 20; S.reg[a].t += 5; S.ap--; toast(`${R[a].n} 징병 +5`); }
+    else if (kind === 'fort') { S.grain -= 30; S.reg[a].f++; S.ap--; toast(`${R[a].n} 축성 ▲${S.reg[a].f}`); }
+    else if (kind === 'farm') { S.grain += 30; S.ap--; toast('둔전: 곡식 +30'); }
+    else if (kind === 'move') { const n = S.reg[a].t - 1; S.reg[a].t = 1; S.reg[b].t += n; S.ap--; S.sel = b; S.mode = null; toast(`${R[a].n} → ${R[b].n} 병력 ${n} 이동`); }
+    else if (kind === 'attack') {
+      const dOwner = own(b);
+      if (!hostile(S.P, dOwner)) { if (dOwner === 'china') { S.warChina = true; if (S.allied && S.P === 'silla') { S.allied = false; toast('나당동맹이 깨졌다!', 'lose'); } else toast(`${S.chinaName}와 전쟁이 시작됐다`, 'lose'); } }
+      S.ap--; S.busy = true; S.mode = null; render();
+      await animBattle(a, b, fcolor(S.P));
+      const res = fight(a, b);
+      S.busy = false;
+      if (res.win) { toast(`승리! ${R[b].n} 점령 (승률 ${Math.round(res.p * 100)}%)`, 'win'); S.sel = b; }
+      else { toast(`패배… ${R[b].n} 공격 실패 (승률 ${Math.round(res.p * 100)}%)`, 'lose'); S.sel = a; }
+    }
+    render();
+    checkEnd();
+  }
+  $('farmB').onclick = () => act('farm');
+  $('endB').onclick = () => endTurn();
+
+  // ── end conditions ──
+  function checkEnd() {
+    if (S.over) return true;
+    const P = S.P, sd = D.SIDES[P];
+    if (own(FAC[P].cap) !== P) return finish('lose');
+    for (let i = 0; i < sd.wins.length; i++) if (sd.wins[i].every((id) => own(id) === P)) return finish('win', i);
+    return false;
+  }
+  function finish(kind, wi) {
+    S.over = { kind, wi, year: year(), turn: S.yi + 1 };
+    const P = S.P, y = year();
+    let title, sub, color;
+    if (kind === 'win') {
+      const wn = D.SIDES[P].winNames[wi];
+      title = wi === 1 ? `${fname(P)}, ${y}년 장안 입성` : `${fname(P)}, ${y}년 ${wn}`;
+      sub = wi === 1 ? `${S.chinaName}의 도읍 장안이 ${fname(P)} 깃발 아래 들어왔다.` : '세 나라가 하나의 깃발 아래 모였다.';
+      color = '#2f6b45';
+    } else if (kind === 'lose') {
+      title = `${y}년, ${R[FAC[P].cap].n} 함락`; sub = `${fname(P)}의 도읍이 무너졌다.`; color = '#8e2f22';
+    } else {
+      title = `${fname(P)}, 668년을 넘기다`; sub = '정벌은 못 했지만 나라는 살아남았다.'; color = '#6b5a3a';
+    }
+    S.over.title = title;
+    const r = { f: P, k: kind, w: wi ?? -1, y, t: S.yi + 1, b: S.won, l: S.lost, n: regionsOf(P).length, s: seed };
+    console.log('[samguk] RESULT', JSON.stringify({ side: P, result: kind, win: wi ?? null, title, year: y, turns: S.yi + 1, battlesWon: S.won, battlesLost: S.lost, regions: r.n, seed }));
+    if (!AUTO) showResult(r, true);
+    return true;
+  }
+  function resultTitle(r) {
+    const n = FAC[r.f].name;
+    if (r.k === 'win') return r.w === 1 ? `${n}, ${r.y}년 장안 입성` : `${n}, ${r.y}년 삼한 통일`;
+    if (r.k === 'lose') return `${r.y}년, ${n} 도읍 함락`;
+    return `${n}, 668년을 넘기다`;
+  }
+  function showResult(r, mine) {
+    const color = r.k === 'win' ? '#2f6b45' : r.k === 'lose' ? '#8e2f22' : '#6b5a3a';
+    const url = location.origin + location.pathname + '?r=' + encodeURIComponent(btoa(JSON.stringify(r)));
+    $('endBox').innerHTML = `<div class="card" style="background:linear-gradient(160deg,${color},#2a2521)">
+      <div class="k">삼국 정벌 · ${r.k === 'win' ? '승리' : r.k === 'lose' ? '패배' : '생존'}</div>
+      <h2>${resultTitle(r)}</h2>
+      <div class="st"><span><b>${r.t}</b>턴</span><span><b>${r.b}</b>전투 승</span><span><b>${r.n}</b>개 지역</span></div>
+      <div class="sub">598년에 시작해 ${r.y}년에 끝난 ${FAC[r.f].name}의 이야기</div></div>
+      <div class="two">${mine ? '<button id="shareB">결과 공유</button><button id="againB" class="alt">다시 하기</button>' : '<button id="againB">나도 해보기</button><button id="shareB" class="alt">링크 복사</button>'}</div>
+      <div id="shareMsg" style="text-align:center;font:600 12px Pretendard;color:#6b625a;margin-top:8px;min-height:16px"></div>`;
+    $('endM').classList.add('show');
+    $('againB').onclick = () => { location.href = location.pathname + (Q.has('seed') ? '?seed=' + Q.get('seed') : ''); };
+    $('shareB').onclick = async () => {
+      const text = `${resultTitle(r)} · ${r.t}턴, 전투 ${r.b}승 — 삼국 정벌`;
+      try { if (navigator.share) { await navigator.share({ title: '삼국 정벌', text, url }); return; } } catch (e) { /* cancelled */ }
+      try { await navigator.clipboard.writeText(text + '\n' + url); $('shareMsg').textContent = '링크를 복사했다'; } catch (e) { $('shareMsg').textContent = url; }
+    };
+  }
+
+  // ── AI + invasions ──
+  function pickFrom(pl) {
+    if (own(pl.from) === pl.fac) return pl.from;
+    const cands = REG.filter((r) => own(r.id) === pl.fac && NB[r.id].some((n) => n.id === pl.to));
+    return cands.length ? cands[0].id : null;
+  }
+  async function runInvasion(pl) {
+    let to = pl.to;
+    let from = pickFrom(pl);
+    if (!from || !hostile(pl.fac, own(to))) {
+      // retarget: any hostile neighbour of a faction region near the planned area
+      const alt = REG.filter((r) => own(r.id) === pl.fac).flatMap((r) => NB[r.id].filter((n) => hostile(pl.fac, own(n.id)) && (pl.victim ? own(n.id) === pl.victim : true)).map((n) => [r.id, n.id]));
+      if (!alt.length) { toast(`${pl.label}: 진격로가 막혔다`); return; }
+      [from, to] = alt[0];
+    }
+    S.reg[from].t += pl.add;
+    if (pl.mult) S.reg[from].t = Math.round(S.reg[from].t);
+    await enemyAttack(from, to, pl.label);
+    if (pl.then && own(to) === pl.fac && S.reg[to].t > 3 && hostile(pl.fac, own(pl.then))) await enemyAttack(to, pl.then, pl.label);
+  }
+  async function enemyAttack(src, dst, label) {
+    const af = own(src), df = own(dst);
+    const pv = preview(src, dst);
+    if (pv.n < 1) return;
+    if (SPEED && (df === S.P || af === S.P)) { S.sel = null; render(); }
+    await animBattle(src, dst, fcolor(af));
+    const res = fight(src, dst);
+    const who = label || fname(af);
+    if (df === S.P) toast(res.win ? `${who}, ${R[dst].n} 함락!` : `${R[dst].n}에서 ${who}를 막아냈다`, res.win ? 'lose' : 'win');
+    else toast(`${who} → ${R[dst].n}(${fname(df)}) ${res.win ? '점령' : '실패'}`);
+    drawCells(); drawLabels();
+    await sleep(250);
+  }
+  // AI income: a pool per turn, pushed to the most threatened frontier regions
+  const GROW = { silla: 1.1, baekje: 1.1, goguryeo: 1.0, china: 1.0 };
+  function grow(f) {
+    const y = year(), ids = regionsOf(f);
+    let rate = GROW[f];
+    if (f === 'china') rate = S.chinaName === '수' ? 0.9 : y >= 626 ? 1.4 : 1.0;
+    let pool = Math.round(ids.length * rate);
+    if (own(FAC[f].cap) === f && S.reg[FAC[f].cap].t < 30) S.reg[FAC[f].cap].t += f === 'silla' ? 3 : 2;
+    const threat = (id) => Math.max(0, ...NB[id].filter((n) => !n.sea && hostile(f, own(n.id))).map((n) => S.reg[n.id].t)) - S.reg[id].t;
+    const front = ids.filter((id) => NB[id].some((n) => !n.sea && hostile(f, own(n.id)))).sort((a, b) => threat(b) - threat(a));
+    if (!front.length) return;
+    for (const id of front) { if (pool <= 0) break; S.reg[id].t += 1; pool--; }
+    S.reg[front[0]].t += Math.max(0, pool);
+  }
+  const AGGR = { silla: 0.45, baekje: 0.45, goguryeo: 0.4, china: 0.3 };
+  async function aiFaction(f) {
+    if (!regionsOf(f).length) return;
+    grow(f);
+    let best = null;
+    for (const id of regionsOf(f)) {
+      const st = S.reg[id]; if (st.t < 5) continue;
+      for (const n of NB[id]) {
+        if (!hostile(f, own(n.id)) || n.sea) continue;
+        const p = preview(id, n.id).p;
+        // keep the capital garrisoned
+        if (id === FAC[f].cap && st.t < 14) continue;
+        const score = p + (own(n.id) === S.P ? 0.05 : 0) + (CAPS.has(n.id) ? 0.1 : 0);
+        if (p >= 0.62 && (!best || score > best.s)) best = { s: score, src: id, dst: n.id };
+      }
+    }
+    if (best && rng() < AGGR[f]) await enemyAttack(best.src, best.dst);
+  }
+
+  // ── events ──
+  const mul = (f, m) => { for (const id of regionsOf(f)) S.reg[id].t = Math.max(1, Math.round(S.reg[id].t * m)); };
+  const plan = (o) => S.pending.push(o);
+  const isP = (f) => S.P === f;
+  const EVENTS = [
+    { y: 598, ph: 'start', t: '수 문제의 1차 원정', real: '598년 영양왕이 말갈병 1만여 명으로 요서를 먼저 쳤다. 수 문제가 30만 대군으로 반격했지만 장마와 역병, 풍랑에 물러났다.',
+      game: () => (isP('goguryeo') ? '이번 턴 끝, 영주의 수군이 요동성을 친다. 빨간 화살표를 보라.' : '수와 고구려가 요동에서 맞붙는다. 고구려의 눈이 서쪽에 쏠린다.'),
+      apply: () => plan({ fac: 'china', from: 'yeongju', to: 'yodong', add: 2, label: '수 문제군' }) },
+    { y: 607, ph: 'start', t: '돌궐 장막의 마주침', real: '607년 수 양제가 돌궐 계민가한의 장막에서 고구려 사신과 마주치고, 영양왕의 입조를 요구했다.',
+      game: () => '수가 전쟁을 준비한다. 영주·동래 병력 +6.', apply: () => { for (const id of ['yeongju', 'donglai']) if (own(id) === 'china') S.reg[id].t += 6; } },
+    { y: 612, ph: 'start', t: '수 양제 113만 대군', real: '612년 수 양제가 113만여 명의 군대로 고구려를 쳤다. 요동성은 끝내 떨어지지 않았다.',
+      game: () => (isP('goguryeo') ? '이번 턴 끝, 수 대군이 요동성을, 수군이 바다 건너 평양을 친다. 지금 대비하라.' : '수 대군이 고구려를 친다. 고구려가 피를 흘릴수록 남쪽이 가벼워진다.'),
+      apply: () => { plan({ fac: 'china', from: 'yeongju', to: 'yodong', add: 26, label: '수 양제 대군', then: 'ansi', victim: 'goguryeo' }); plan({ fac: 'china', from: 'donglai', to: 'pyongyang', add: 4, label: '수군', victim: 'goguryeo' }); } },
+    { y: 612, ph: 'end', t: '살수 대첩', real: '을지문덕이 우중문·우문술의 별동대 30만 5천 명을 살수에서 무찔렀다. 요동으로 살아 돌아간 자는 2,700명이었다.',
+      game: () => (isP('goguryeo') ? '수 전 지역 병력 절반. 서쪽 문이 열렸다.' : '수 전 지역 병력 절반. 고구려도 지쳤다: 고구려 병력 -20%.'),
+      apply: () => { mul('china', 0.5); if (!isP('goguryeo')) mul('goguryeo', 0.8); } },
+    { y: 614, ph: 'start', t: '수의 몰락', real: '613년 양현감의 반란으로 수 양제가 철군했고, 614년 세 번째 원정도 성과 없이 끝났다.',
+      game: () => '수 전 지역 병력 -30%. 중원이 흔들린다.', apply: () => mul('china', 0.7) },
+    { y: 618, ph: 'start', t: '당의 건국', real: '618년 수가 무너지고 이연(당 고조)이 당을 세웠다. 같은 해 고구려에서는 영류왕이 즉위했다.',
+      game: () => '중원 병력 절반, 이제부터 상대는 당. 당은 해마다 강해진다. 장안을 노린다면 지금이다.',
+      apply: () => { mul('china', 0.5); S.chinaName = '당'; } },
+    { y: 626, ph: 'start', t: '당 태종 즉위', real: '626년 현무문의 변으로 이세민이 권력을 잡아 당 태종이 되었다.',
+      game: () => '당 국경 병력이 이제 해마다 두 배로 는다.', apply: () => {} },
+    { y: 631, ph: 'start', t: '천리장성', real: '631년 고구려가 부여성에서 비사성까지 천리장성을 쌓기 시작했다. 공사는 16년 걸렸다.',
+      game: () => '부여성·신성·요동성·안시성·비사성 성곽 ▲+1 (고구려 땅일 때).',
+      apply: () => { for (const id of ['buyeo', 'sinseong', 'yodong', 'ansi', 'bisa']) if (own(id) === 'goguryeo') S.reg[id].f = Math.min(3, S.reg[id].f + 1); } },
+    { y: 642, ph: 'start', t: '연개소문의 정변', real: '642년 연개소문이 영류왕을 죽이고 보장왕을 세워 권력을 잡았다.',
+      game: () => (isP('goguryeo') ? '강한 손: 매 턴 명령 4번. 대신 당이 이를 간다(당 국경 +5).' : '고구려가 강경해진다: 평양·요동성 +4, 당 국경 +5.'),
+      apply: () => { if (isP('goguryeo')) { S.apMax = 4; S.ap = 4; } else { for (const id of ['pyongyang', 'yodong']) if (own(id) === 'goguryeo') S.reg[id].t += 4; } for (const id of ['yeongju', 'donglai']) if (own(id) === 'china') S.reg[id].t += 5; } },
+    { y: 642, ph: 'start', t: '대야성 함락', real: '642년 백제 의자왕이 신라 서쪽 40여 성을 빼앗고, 장군 윤충이 대야성을 함락했다.',
+      game: () => (own('daegaya') === 'silla' ? (isP('silla') ? '대가야 땅을 백제에 잃는다. 백제가 이를 갈았다.' : isP('baekje') ? '대가야 땅이 백제로 넘어온다 (+6).' : '대가야 땅이 백제로 넘어간다.') : '이번 판에서 대가야는 이미 신라 땅이 아니다. 영향 없음.'),
+      apply: () => { if (own('daegaya') === 'silla') { S.reg.daegaya.o = 'baekje'; S.reg.daegaya.t = 6; S.reg.daegaya.f = 0; } } },
+    { y: 645, ph: 'start', t: '당 태종의 친정', real: '645년 당 태종이 직접 요동으로 와 요동성을 함락했지만, 안시성은 88일을 버텨 당군을 돌려보냈다.',
+      game: () => (isP('goguryeo') ? '이번 턴 끝, 당 대군이 요동성과 안시성을 친다. 안시성은 이번 해 방어 ×2.' : '당 대군이 고구려 요동을 친다. 안시성은 이번 해 방어 ×2.'),
+      apply: () => { S.ansi = true; plan({ fac: 'china', from: 'yeongju', to: 'yodong', add: 24, label: '당 태종군', then: 'ansi', victim: 'goguryeo' }); } },
+    { y: 645, ph: 'end', t: '토산이 무너지다', real: '안시성 앞에 당군이 쌓은 흙산이 무너지자 고구려군이 이를 빼앗았다. 당 태종은 추위 속에 철군했다.',
+      game: () => '당 국경 병력 -30%.', apply: () => { S.ansi = false; for (const id of regionsOf('china')) if (NB[id].some((n) => own(n.id) !== 'china')) S.reg[id].t = Math.max(1, Math.round(S.reg[id].t * 0.7)); } },
+    { y: 648, ph: 'start', t: '나당동맹', real: '648년 신라 김춘추가 당 태종을 만나 군사 동맹을 맺었다.',
+      game: () => (isP('silla') ? '당과 동맹: 당은 신라를 치지 않고, 매 턴 북쪽 국경에 원군 +3.' : isP('baekje') ? '신라 뒤에 당이 섰다. 이제 당도 백제의 적이다.' : '신라 뒤에 당이 섰다. 신라에 매 턴 원군.'),
+      apply: () => { S.allied = true; if (isP('silla')) S.warChina = false; } },
+    { y: 660, ph: 'start', t: '백제 멸망', real: '660년 소정방의 당군 13만과 김유신의 신라군 5만이 사비성을 함락했다. 황산벌에서는 계백의 5천 결사대가 맞섰다.',
+      game: () => {
+        if (own('sabi') !== 'baekje') return '이번 판의 사비는 이미 백제 손에 없다. 역사는 다르게 흘렀다.';
+        if (isP('baekje')) return '이번 턴 끝, 당 수군이 바다 건너 사비를, 신라군이 국경을 친다. 버텨라.';
+        if (isP('silla')) return '당군 상륙: 백제 전역 병력 -60%. 지금 사비를 쳐라.';
+        return '백제 땅이 신라와 당으로 넘어간다.';
+      },
+      apply: () => {
+        if (own('sabi') !== 'baekje') return;
+        if (isP('baekje')) { plan({ fac: 'china', from: 'donglai', to: 'sabi', add: 14, label: '소정방 수군', victim: 'baekje' }); const s = REG.find((r) => own(r.id) === 'silla' && NB[r.id].some((n) => own(n.id) === 'baekje')); if (s) { const t = NB[s.id].find((n) => own(n.id) === 'baekje'); plan({ fac: 'silla', from: s.id, to: t.id, add: 8, label: '김유신군', victim: 'baekje' }); } }
+        else if (isP('silla')) mul('baekje', 0.4);
+        else for (const id of regionsOf('baekje')) { S.reg[id].o = ['sabi', 'ungjin'].includes(id) ? 'china' : 'silla'; }
+      } },
+    { y: 662, ph: 'start', t: '사수 전투', real: '662년 연개소문이 사수에서 당 장수 방효태의 군대를 전멸시켰다.',
+      game: () => '당 전 지역 병력 -30%.', apply: () => mul('china', 0.7) },
+    { y: 666, ph: 'start', t: '남생의 투항', real: '연개소문이 죽은 뒤 맏아들 남생이 동생들에게 밀려 666년 국내성을 들고 당에 투항했다.',
+      game: () => (own('gungnae') === 'goguryeo' ? (isP('goguryeo') ? '국내성이 당으로 넘어간다. 명령은 다시 3번.' : '고구려의 국내성이 당으로 넘어간다.') : '이번 판의 국내성은 고구려 땅이 아니다. 영향 없음.'),
+      apply: () => { if (own('gungnae') === 'goguryeo') S.reg.gungnae.o = 'china'; if (isP('goguryeo')) { S.apMax = 3; S.ap = Math.min(S.ap, 3); } } },
+    { y: 668, ph: 'end', t: '668년', real: '668년 나당연합군에 평양성이 함락되며 고구려가 무너졌다.',
+      game: () => `이번 판의 ${fname(S.P)}는 끝까지 살아남았다.`, apply: () => {} },
+  ];
+
+  function showEvent(ev) {
+    return new Promise((res) => {
+      const g = ev.game();
+      ev.apply();
+      if (AUTO) { if (Q.has('verbose')) console.log('[event]', year(), ev.t, '|', g); res(); return; }
+      $('eventBox').innerHTML = `<div class="k">${year()}년 · 역사 카드</div><h2>${ev.t}</h2>
+        <div class="line"><b>실제 역사</b><span>${ev.real}</span></div>
+        <div class="line g"><b>이번 판</b><span>${g}</span></div><button id="evOk">계속</button>`;
+      $('eventM').classList.add('show');
+      $('evOk').onclick = () => { $('eventM').classList.remove('show'); render(); res(); };
+    });
+  }
+  async function runEvents(ph) {
+    for (const ev of EVENTS) if (ev.y === year() && ev.ph === ph && !S.over) { await showEvent(ev); render(); if (checkEnd()) return; }
+  }
+
+  async function endTurn() {
+    if (S.busy || S.over) return;
+    S.busy = true; S.sel = null; S.mode = null; render();
+    toast('적의 차례');
+    const pend = S.pending; S.pending = [];
+    for (const pl of pend) { await runInvasion(pl); if (checkEnd()) return; }
+    const order = ['china', 'goguryeo', 'baekje', 'silla'].filter((f) => f !== S.P);
+    for (const f of order) { await aiFaction(f); if (checkEnd()) return; }
+    if (S.allied) { const s = REG.find((r) => own(r.id) === 'silla' && NB[r.id].some((n) => own(n.id) === 'goguryeo' || own(n.id) === 'baekje')); if (s) S.reg[s.id].t += 3; }
+    await runEvents('end'); if (S.over) return;
+    if (S.yi >= D.YEARS.length - 1) { render(); finish('survive'); return; }
+    S.yi++;
+    const n = regionsOf(S.P).length;
+    S.grain += 10 + 3 * n; S.ap = S.apMax; S.busy = false;
+    render();
+    toast(`${year()}년 · 곡식 +${10 + 3 * n}`);
+    await runEvents('start');
+    render();
+  }
+
+  // ── intro ──
+  function intro() {
+    newGame('goguryeo'); S.busy = true; render(); fit(...VIEWS.liao);
+    const box = $('sides');
+    for (const f of ['goguryeo', 'silla', 'baekje']) {
+      const b = document.createElement('button'); b.dataset.side = f;
+      b.innerHTML = `<span class="sw" style="background:${FAC[f].color}"></span><span class="nm">${FAC[f].name}</span><span class="pt">${D.SIDES[f].pitch}</span>`;
+      b.onclick = () => start(f);
+      box.appendChild(b);
+    }
+  }
+  async function start(f) {
+    $('intro').classList.remove('show');
+    newGame(f);
+    render(); jump('home');
+    await runEvents('start');
+    render();
+  }
+
+  // ── autoplay bot (debug) ──
+  function botTurnActions() {
+    const P = S.P, goals = D.SIDES[P].wins.flat();
+    // BFS distance to nearest goal not owned
+    const dist = {}; const qd = goals.filter((g) => own(g) !== P); qd.forEach((g) => (dist[g] = 0));
+    for (let i = 0; i < qd.length; i++) for (const n of NB[qd[i]]) if (dist[n.id] == null) { dist[n.id] = dist[qd[i]] + 1; qd.push(n.id); }
+    let guard = 10;
+    for (const pl of S.pending) if (own(pl.to) === P && S.ap > 0 && S.grain >= 20 && (pl.to === FAC[P].cap || rng() < 0.5)) { S.ap--; S.grain -= 20; S.reg[pl.to].t += 5; }
+    while (S.ap > 0 && !S.over && guard--) {
+      let best = null;
+      for (const id of regionsOf(P)) for (const n of NB[id]) {
+        if (own(n.id) === P || !hostile(P, own(n.id))) continue;
+        const pv = preview(id, n.id); if (pv.n < 2) continue;
+        const sc = pv.p - (dist[n.id] ?? 9) * 0.03;
+        if (pv.p >= 0.6 && (!best || sc > best.sc)) best = { sc, a: id, b: n.id };
+      }
+      if (best && best.a !== FAC[P].cap) { S.ap--; fight(best.a, best.b); if (checkEnd()) return; continue; }
+      // reinforce front region closest to goal
+      const front = regionsOf(P).filter((id) => NB[id].some((n) => own(n.id) !== P)).sort((a, b) => (dist[a] ?? 9) - (dist[b] ?? 9));
+      const tgt = own(FAC[P].cap) === P && S.reg[FAC[P].cap].t < 8 ? FAC[P].cap : front[0];
+      if (S.grain >= 20 && tgt) { S.ap--; S.grain -= 20; S.reg[tgt].t += 5; continue; }
+      S.ap--; S.grain += 30;
+    }
+  }
+  async function autoplay(side, sd) {
+    if (sd != null) seed = sd;
+    newGame(side);
+    for (const ev of EVENTS) if (ev.y === year() && ev.ph === 'start') { ev.game(); ev.apply(); }
+    while (!S.over) {
+      botTurnActions(); if (S.over) break;
+      await endTurn();
+    }
+    return S.over;
+  }
+
+  // ── debug panel / forced endings ──
+  function forceEnd(kind) {
+    if (!S) newGame(Q.get('side') || 'goguryeo');
+    const P = S.P;
+    if (kind === 'lose') { S.reg[FAC[P].cap].o = P === 'china' ? 'silla' : 'china'; }
+    else if (kind === 'china') S.reg.changan.o = P;
+    else for (const id of D.SIDES[P].wins[0]) S.reg[id].o = P;
+    render(); checkEnd();
+  }
+  if (DEBUG && !AUTO) {
+    const d = $('dbg'); d.style.display = 'flex';
+    d.innerHTML = `<button data-k="unify">삼한통일</button><button data-k="china">장안</button><button data-k="lose">도읍함락</button><button data-k="ap">명령+3</button><button data-k="evt">다음해</button>`;
+    d.onclick = (e) => { const k = e.target.dataset.k; if (!k || !S) return; if (k === 'ap') { S.ap += 3; S.grain += 100; render(); } else if (k === 'evt') endTurn(); else forceEnd(k); };
+    console.log('[samguk] debug on, seed', seed);
+  }
+
+  // ── boot ──
+  window.__game = { get S() { return S; }, forceEnd, endTurn, act, preview, autoplay, start };
+  if (Q.has('r')) {
+    try { const r = JSON.parse(atob(decodeURIComponent(Q.get('r')))); $('intro').classList.remove('show'); newGame(r.f in D.SIDES ? r.f : 'goguryeo'); render(); jump('home'); showResult(r, false); } catch (e) { intro(); }
+  } else if (AUTO) {
+    $('intro').classList.remove('show');
+    (async () => {
+      const sides = Q.get('side') ? [Q.get('side')] : ['goguryeo', 'silla', 'baekje'];
+      const runs = +Q.get('runs') || 1, base = seed, summary = {};
+      for (const side of sides) {
+        summary[side] = {};
+        for (let i = 0; i < runs; i++) {
+          seed = base + i; const o = await autoplay(side);
+          const k = o.kind + (o.wi != null ? o.wi : '');
+          summary[side][k] = (summary[side][k] || 0) + 1;
+        }
+      }
+      console.log('[samguk] AUTOPLAY SUMMARY', JSON.stringify(summary));
+      render(); jump('home');
+    })();
+  } else {
+    intro();
+    const sd = Q.get('side');
+    if (sd in D.SIDES && Q.get('force')) { $('intro').classList.remove('show'); newGame(sd); render(); jump('home'); forceEnd(Q.get('force')); }
+    else if (sd in D.SIDES) start(sd);
+  }
+})();

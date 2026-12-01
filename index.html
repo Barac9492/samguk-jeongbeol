@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>삼국 정벌</title>
+<meta property="og:title" content="삼국 정벌 · 598년, 어느 나라로 천하를 칠까">
+<meta property="og:description" content="한반도 시간지도 위에서 고구려·신라·백제 중 하나로 금성, 평양, 장안을 노려라.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;700;900&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<svg id="map"></svg>
+
+<header id="top">
+  <div class="yr"><b id="yearT">598년</b><span id="kingT"></span></div>
+  <div class="res">
+    <span class="pill" title="곡식">곡식 <b id="grainT">0</b></span>
+    <span class="pill ap" id="apT" title="남은 명령"></span>
+  </div>
+  <div class="goal" id="goalT"></div>
+</header>
+
+<div id="jump">
+  <button data-v="home">우리 땅</button><button data-v="kor">한반도</button><button data-v="liao">요동</button><button data-v="china">중원</button>
+</div>
+
+<div id="toasts"></div>
+
+<section id="panel">
+  <div id="pInfo"></div>
+  <div id="pActs"></div>
+  <div class="row2">
+    <button id="farmB" class="act sm">둔전 <small>곡식 +30</small></button>
+    <button id="endB" class="end">턴 종료 ▸</button>
+  </div>
+</section>
+
+<div id="sheet" class="modal"><div class="box" id="sheetBox"></div></div>
+<div id="eventM" class="modal"><div class="box ev" id="eventBox"></div></div>
+
+<div id="intro" class="modal show">
+  <div class="box intro">
+    <div class="kick">598년 · 수 문제의 고구려 원정</div>
+    <h1>삼국 정벌</h1>
+    <p class="one">나라를 골라라. 668년 전에 적의 도읍을 차지하면 승리, 내 도읍을 잃으면 끝.</p>
+    <div id="sides"></div>
+    <p class="hint">한 턴 = 몇 년 · 턴마다 명령 3번 · 지도는 끌고 두 손가락으로 확대</p>
+  </div>
+</div>
+
+<div id="endM" class="modal"><div class="box result" id="endBox"></div></div>
+<div id="dbg"></div>
+
+<script src="base.js?v=1"></script>
+<script src="data.js?v=1"></script>
+<script src="game.js?v=1"></script>
+</body>
+</html>
