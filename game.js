@@ -82,7 +82,8 @@
   }
 
   // ── generals ──
-  const genericGen = (f) => ({ id: null, name: `${fname(f)} 부장`, f, war: 55, int: 50, lead: 55, generic: true, portrait: null });
+  const genericGen = (f) => ({ id: null, name: `${fname(f)} 부장`, f, war: 55, int: 50, lead: 55, generic: true, portrait: null, color: fcolor(f) });
+  const pimg = (g) => (window.Battle ? window.Battle.pimg(g) : `portraits/${g.portrait}.png`);
   function gensAt(id) { const f = own(id); return Object.values(GEN).filter((g) => g.f === f && S.gl[g.id].st === 'ok' && S.gl[g.id].loc === id).sort((a, b) => b.lead - a.lead); }
   const leader = (id) => gensAt(id)[0] || genericGen(own(id));
   function bestSpot(f) { const ids = regionsOf(f); if (!ids.length) return null; return own(FAC[f].cap) === f ? FAC[f].cap : ids.reduce((a, b) => (S.reg[a].t >= S.reg[b].t ? a : b)); }
@@ -174,15 +175,29 @@
     return new Promise((res) => {
       const pv = preview(src, dst), keep = Math.round((1 - pv.p) * 100);
       const g = leader(src), mg = leader(dst);
-      $('sheetBox').innerHTML = `<div class="k">적의 침공</div>
-        <div class="vs"><div class="side">${g.portrait ? `<img class="pt" src="portraits/${g.portrait}.png">` : ''}<b>${who}</b><span>${R[src].n} · ${pv.n}</span></div><div class="x">⚔</div><div class="side">${mg.portrait ? `<img class="pt" src="portraits/${mg.portrait}.png">` : ''}<b>${R[dst].n}</b><span>${mg.name} · ${S.reg[dst].t}</span></div></div>
-        <div class="big">${keep}%</div><div class="bar"><i style="width:${keep}%"></i></div>
-        <div class="mods">막아낼 확률 (자동 전투)</div>
+      $('sheetBox').className = 'box compact';
+      $('sheetBox').innerHTML = `<div class="k">적의 침공 · ${who}</div>
+        <div class="vs"><div class="side"><img class="pt" src="${pimg(g)}"><b>${R[src].n}</b><span>${g.name} · 병 ${pv.n}</span></div><div class="x">→</div><div class="side"><img class="pt" src="${pimg(mg)}"><b>${R[dst].n}</b><span>${mg.name} · 병 ${S.reg[dst].t}</span></div></div>
+        <div class="oddsline"><b>${keep}%</b> 막아낼 확률 · ${reasons(src, dst, true).join(' · ')}</div>
         <div class="btns"><button id="dAuto">자동 전투</button><button class="go" id="dMan">직접 지휘</button></div>`;
       $('sheet').classList.add('show');
-      $('dAuto').onclick = () => { $('sheet').classList.remove('show'); res(false); };
-      $('dMan').onclick = () => { $('sheet').classList.remove('show'); res(true); };
+      const fin = (v) => { $('sheet').classList.remove('show'); $('sheetBox').className = 'box'; res(v); };
+      $('dAuto').onclick = () => fin(false);
+      $('dMan').onclick = () => fin(true);
     });
+  }
+  function reasons(src, dst, defView) {
+    const pv = preview(src, dst), d = S.reg[dst], out = [];
+    const ratio = pv.n / Math.max(1, d.t);
+    if (ratio >= 1.4) out.push(defView ? '적 병력이 훨씬 많다' : '병력 우세');
+    else if (ratio <= 0.8) out.push(defView ? '아군 병력이 더 많다' : '병력 열세');
+    if (d.f) out.push(`성벽 ${d.f}단이 막아줌`);
+    if (CAPS.has(dst)) out.push('도읍 수비');
+    if (isSea(src, dst)) out.push('바다 건너 공격은 불리');
+    const la = leader(src), ld = leader(dst);
+    if (la.lead - ld.lead >= 15) out.push(`${la.name}의 통솔`); else if (ld.lead - la.lead >= 15) out.push(`${ld.name}의 통솔`);
+    if (dst === 'ansi' && S.ansi) out.push('안시성 결사항전');
+    return out.length ? out.slice(0, 2) : ['비슷한 전력'];
   }
 
   // ── map rendering ──
@@ -195,6 +210,8 @@
   el('rect', { x: -3000, y: -3000, width: 9000, height: 9000, fill: '#d9e2de' }, gRoot);
   el('path', { d: landD, fill: '#f1e9d6', stroke: '#b9ab90', 'stroke-width': 0.9, 'vector-effect': 'non-scaling-stroke' }, gRoot);
   el('path', { d: landD, fill: '#000', filter: 'url(#paper)' }, gRoot);
+  defs.innerHTML += `<pattern id="dith" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="3" height="3" fill="rgba(60,40,20,.10)"/><rect x="3" y="3" width="3" height="3" fill="rgba(60,40,20,.10)"/></pattern>`;
+  el('path', { d: landD, fill: 'url(#dith)', 'pointer-events': 'none' }, gRoot);
   const gCells = el('g', { 'clip-path': 'url(#land)' }, gRoot);
   const tileLon = (x) => (x / 64) * 360 - 180, tileLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 64))) * 180) / Math.PI;
   const gTer = el('g', { 'clip-path': 'url(#land)', 'pointer-events': 'none', style: 'mix-blend-mode:multiply' }, gRoot);
@@ -205,10 +222,10 @@
   const gEdges = el('g', { 'pointer-events': 'none', 'clip-path': 'url(#land)' }, gRoot);
   const gSea = el('g', { 'pointer-events': 'none' }, gRoot);
   const gFx = el('g', { 'pointer-events': 'none' }, gRoot);
-  const gLbl = el('g', {}, gRoot);
+  const gLbl = el('g', { 'pointer-events': 'none' }, gRoot);
 
   const cellEls = {};
-  for (const r of REG) cellEls[r.id] = el('path', { d: r.cell, class: 'cell', 'data-rid': r.id, stroke: '#fbf7ee', 'stroke-width': 1.3, 'vector-effect': 'non-scaling-stroke' }, gCells);
+  for (const r of REG) cellEls[r.id] = el('path', { d: r.cell, class: 'cell', 'data-rid': r.id, stroke: '#2a2018', 'stroke-opacity': 0.55, 'stroke-width': 2, 'shape-rendering': 'crispEdges', 'vector-effect': 'non-scaling-stroke' }, gCells);
   function seaArc(a, b) { const A = R[a], B = R[b]; const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, dx = B.x - A.x, dy = B.y - A.y; return `M${A.x},${A.y}Q${mx - dy * 0.15},${my + dx * 0.15} ${B.x},${B.y}`; }
   for (const [a, b] of D.SEA) el('path', { d: seaArc(a, b), fill: 'none', stroke: '#5f8496', 'stroke-width': 1.4, 'stroke-dasharray': '2 5', 'vector-effect': 'non-scaling-stroke', opacity: 0.8 }, gSea);
 
@@ -218,6 +235,7 @@
   const panelH = () => $('panel').offsetHeight;
   const topH = () => $('top').offsetHeight;
   function setVB() { svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); }
+  const advH = () => ($('adv').offsetHeight || 0);
   function fit(w, s, e, n) {
     const x0 = X(w), x1 = X(e), y0 = Y(n), y1 = Y(s);
     const sw = W() - 16, sh = H() - panelH() - topH() - 16;
@@ -226,9 +244,44 @@
     vb = { w: W() * sc, h: H() * sc, x: cx - (W() * sc) / 2, y: cy - (H() * sc) / 2 };
     setVB(); drawLabels();
   }
+  function vbFor(ids, o = {}) {
+    const bottom = o.bottom ?? panelH(), top = o.top ?? (topH() + advH()), pad = o.pad ?? 36, minW = o.minW ?? 520;
+    const xs = ids.map((i) => R[i].x), ys = ids.map((i) => R[i].y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const sw = Math.max(50, W() - 2 * pad), sh = Math.max(50, H() - top - bottom - 2 * pad);
+    const sc = Math.max((x1 - x0) / sw, (y1 - y0) / sh, minW / W());
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 + ((bottom - top) / 2) * sc;
+    return { w: W() * sc, h: H() * sc, x: cx - (W() * sc) / 2, y: cy - (H() * sc) / 2 };
+  }
+  function flyVB(t, ms) {
+    if (!SPEED || !ms || (S && S.skip)) { vb = t; setVB(); drawLabels(); return Promise.resolve(); }
+    const f = { ...vb }, t0 = performance.now();
+    return new Promise((res) => {
+      const step = (now) => {
+        let k = Math.min(1, (now - t0) / ms); k = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+        vb = { x: f.x + (t.x - f.x) * k, y: f.y + (t.y - f.y) * k, w: f.w + (t.w - f.w) * k, h: f.h + (t.h - f.h) * k }; setVB();
+        if (k < 1) requestAnimationFrame(step); else { drawLabels(); res(); }
+      };
+      requestAnimationFrame(step);
+    });
+  }
+  function frontIds() {
+    const P = S.P, mine = regionsOf(P);
+    const fr = mine.filter((id) => NB[id].some((n) => !n.sea && own(n.id) !== P));
+    const hot = S.pending.filter((pl) => own(pl.to) === P).map((pl) => pl.to);
+    if (hot.length) { const h = new Set([FAC[P].cap]); for (const id of hot) { h.add(id); for (const n of NB[id]) if (!n.sea) h.add(n.id); } return [...h]; }
+    const ids = new Set(fr.length ? fr : mine);
+    for (const id of fr) for (const n of NB[id]) if (!n.sea) ids.add(n.id);
+    ids.add(FAC[P].cap);
+    // keep it to the nearest cluster: drop far-away ids (e.g. 책성 when fighting in the south)
+    const cap = R[FAC[P].cap];
+    const arr = [...ids].sort((a, b) => Math.hypot(R[a].x - cap.x, R[a].y - cap.y) - Math.hypot(R[b].x - cap.x, R[b].y - cap.y));
+    return arr.slice(0, 9);
+  }
   const VIEWS = { kor: [124.3, 34.3, 130.4, 40.4], liao: [119.5, 37.0, 131, 44.6], china: [107.5, 33.3, 125.5, 42.8] };
-  function jump(v) { const b = v === 'home' ? D.SIDES[S.P].view : VIEWS[v]; fit(...b); }
-  document.querySelectorAll('#jump button').forEach((b) => (b.onclick = () => S && jump(b.dataset.v)));
+  function jump(v, ms = 0) { if (v === 'home') return flyVB(vbFor(frontIds()), ms); const b = VIEWS[v]; fit(...b); }
+  $('mapB').onclick = () => $('mapMenu').classList.toggle('show');
+  document.querySelectorAll('#mapMenu button').forEach((b) => (b.onclick = () => { $('mapMenu').classList.remove('show'); if (S) jump(b.dataset.v, 350); }));
   function zoomAt(f, sx, sy) {
     const wx = vb.x + sx * upp(), wy = vb.y + sy * upp();
     const nw = Math.min(Math.max(vb.w * f, 250), 4000), r = nw / vb.w;
@@ -271,23 +324,30 @@
   window.addEventListener('resize', () => { if (S) jump('home'); });
   function tapAt(x, y) {
     if (!S || S.busy || S.over) return;
-    let n = document.elementFromPoint(x, y);
-    while (n && n !== svg && !(n.dataset && n.dataset.rid)) n = n.parentNode;
-    if (n && n.dataset && n.dataset.rid) onRegion(n.dataset.rid); else { S.sel = null; S.mode = null; render(); }
+    $('mapMenu').classList.remove('show');
+    const rc = svg.getBoundingClientRect(), u = upp();
+    let best = null, bd = 26 * 26;
+    for (const r of REG) { const sx = (r.x - vb.x) / u + rc.left, sy = (r.y - vb.y) / u + rc.top, d = (sx - x) ** 2 + (sy - y) ** 2; if (d < bd) { bd = d; best = r.id; } }
+    if (!best) { let n = document.elementFromPoint(x, y); while (n && n !== svg && !(n.dataset && n.dataset.rid)) n = n.parentNode; if (n && n.dataset && n.dataset.rid) best = n.dataset.rid; }
+    if (best) onRegion(best);
+    else if (S.mode === 'march') toast('대상이 아닙니다 · 밝은 점선 땅을 누르세요');
+    else { S.sel = null; S.mode = null; render(); }
   }
-
   function targetsFrom(src) { return NB[src].filter((n) => own(n.id) === S.P || hostile(S.P, own(n.id))); }
+  const marchSet = () => (S.mode === 'march' && S.sel ? new Set(targetsFrom(S.sel).map((n) => n.id).concat(S.sel)) : null);
   function drawCells() {
+    const tg = marchSet();
     for (const r of REG) {
       const st = S.reg[r.id], c = cellEls[r.id];
       c.setAttribute('fill', fcolor(st.o));
-      c.setAttribute('fill-opacity', st.o === S.P ? 0.55 : 0.4);
+      c.setAttribute('fill-opacity', tg && !tg.has(r.id) ? 0.1 : st.o === S.P ? 0.55 : 0.4);
     }
     gEdges.innerHTML = '';
     if (S.sel) {
-      el('path', { d: R[S.sel].cell, fill: 'none', stroke: '#2a2521', 'stroke-width': 3.5, 'vector-effect': 'non-scaling-stroke' }, gEdges);
-      const tg = S.mode === 'march' ? targetsFrom(S.sel) : [];
-      for (const t of tg) el('path', { d: R[t.id].cell, fill: own(t.id) === S.P ? 'rgba(255,255,255,.25)' : 'rgba(178,58,42,.18)', stroke: own(t.id) === S.P ? '#2a2521' : '#b23a2a', 'stroke-width': 3, 'stroke-dasharray': '7 5', class: 'tgt', 'vector-effect': 'non-scaling-stroke' }, gEdges);
+      el('path', { d: R[S.sel].cell, fill: 'none', stroke: '#fff', 'stroke-width': 5, 'vector-effect': 'non-scaling-stroke' }, gEdges);
+      el('path', { d: R[S.sel].cell, fill: 'none', stroke: '#2a2521', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }, gEdges);
+      const tl = S.mode === 'march' ? targetsFrom(S.sel) : [];
+      for (const t of tl) el('path', { d: R[t.id].cell, fill: own(t.id) === S.P ? 'rgba(255,255,255,.3)' : 'rgba(216,30,30,.22)', stroke: own(t.id) === S.P ? '#fff' : '#d81e1e', 'stroke-width': 3, 'stroke-dasharray': '7 5', class: 'tgt', 'vector-effect': 'non-scaling-stroke' }, gEdges);
     }
   }
   function arrowPath(a, b, bend = 0.12) { const A = R[a], B = R[b]; const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, dx = B.x - A.x, dy = B.y - A.y; return { d: `M${A.x},${A.y}Q${mx - dy * bend},${my + dx * bend} ${B.x},${B.y}`, cx: mx - dy * bend, cy: my + dx * bend }; }
@@ -301,34 +361,42 @@
   function drawLabels() {
     if (!S) return;
     const u = upp(); gLbl.innerHTML = '';
-    // pending invasion arrows
     for (const pl of S.pending) {
       const from = pickFrom(pl); if (!from) continue;
       const to = pl.to;
-      el('path', { d: arrowPath(from, to).d, fill: 'none', stroke: '#b23a2a', 'stroke-width': 4, 'stroke-dasharray': '9 6', class: 'tgt', 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none' }, gLbl);
-      arrowHead(gLbl, from, to, '#b23a2a', u);
-      const A = R[from]; const t = el('text', { x: A.x, y: A.y - 24 * u, 'font-size': 12 * u, 'text-anchor': 'middle', fill: '#b23a2a', 'font-weight': 900, 'stroke-width': 3.5 * u, class: 'nm', 'pointer-events': 'none' }, el('g', { class: 'lbl' }, gLbl));
-      t.textContent = `${pl.label} +${pl.add}`;
+      el('path', { d: arrowPath(from, to).d, fill: 'none', stroke: '#d81e1e', 'stroke-width': 4, 'stroke-dasharray': '9 6', class: 'tgt', 'vector-effect': 'non-scaling-stroke' }, gLbl);
+      arrowHead(gLbl, from, to, '#d81e1e', u);
+      const A = R[from]; const t = el('text', { x: A.x, y: A.y - 26 * u, 'font-size': 12 * u, 'text-anchor': 'middle', fill: '#fff', stroke: '#8e1010', 'stroke-width': 4 * u, class: 'pxl', 'paint-order': 'stroke' }, gLbl);
+      t.textContent = `${pl.label} +${pl.add} 예고`;
     }
-    const showNames = u < 4;
     const goals = new Set(D.SIDES[S.P].wins.flat());
+    const tg = marchSet();
+    const nbSel = new Set(S.sel ? NB[S.sel].map((n) => n.id) : []);
+    const zoomed = u < 1.05;
     for (const r of REG) {
       const st = S.reg[r.id];
-      const g = el('g', { class: 'lbl', 'data-rid': r.id, transform: `translate(${r.x},${r.y})`, style: 'cursor:pointer' }, gLbl);
-      const rad = (st.t >= 100 ? 15 : 12.5) * u;
-      el('circle', { r: rad + 6 * u, fill: 'transparent' }, g);
-      if (goals.has(r.id) && st.o !== S.P) el('circle', { r: rad + 5 * u, fill: 'none', stroke: '#b23a2a', 'stroke-width': 2.5 * u, 'stroke-dasharray': `${4 * u} ${3 * u}` }, g);
-      if (r.id === FAC[S.P].cap) el('circle', { r: rad + 5 * u, fill: 'none', stroke: '#2a2521', 'stroke-width': 2.5 * u }, g);
-      el('circle', { r: rad, fill: fcolor(st.o), stroke: '#fbf7ee', 'stroke-width': 2 * u }, g);
-      const t = el('text', { y: 4.6 * u, 'font-size': 13 * u, 'text-anchor': 'middle', class: 'tr' }, g); t.textContent = st.t;
+      const dim = tg && !tg.has(r.id);
+      const g = el('g', { transform: `translate(${r.x},${r.y})`, opacity: dim ? 0.3 : 1 }, gLbl);
+      const s = 14 * u, enemy = st.o !== S.P && hostile(S.P, st.o);
+      for (let i = st.f; i >= 1; i--) { const o = s + 3.2 * u * i; el('rect', { x: -o, y: -o * 0.82, width: 2 * o, height: 1.72 * o, fill: 'none', stroke: i % 2 ? '#fff' : '#2a2018', 'stroke-width': 2.2 * u }, g); }
+      if (goals.has(r.id) && st.o !== S.P) { const o = s + 3.2 * u * (st.f + 1) + 2 * u; el('rect', { x: -o, y: -o * 0.82, width: 2 * o, height: 1.72 * o, fill: 'none', stroke: '#d81e1e', 'stroke-width': 2.2 * u, 'stroke-dasharray': `${4 * u} ${3 * u}` }, g); }
+      const line = enemy ? '#d81e1e' : r.id === FAC[S.P].cap ? '#ffd84a' : '#1a1410';
+      const body = `M${-s},${-s * 0.55}h${s * 0.5}v${-s * 0.4}h${s * 0.25}v${s * 0.4}h${s * 0.5}v${-s * 0.4}h${s * 0.5}v${s * 0.4}h${s * 0.25}v${-s * 0.4}h${s * 0.5}v${s * 0.4}V${s * 0.85}H${-s}Z`;
+      el('path', { d: body, fill: fcolor(st.o), stroke: line, 'stroke-width': 2.4 * u, 'stroke-linejoin': 'miter' }, g);
+      const t = el('text', { y: s * 0.42, 'font-size': 14 * u, 'text-anchor': 'middle', class: 'pxl', fill: '#fff', stroke: '#000', 'stroke-width': 3 * u, 'paint-order': 'stroke' }, g); t.textContent = st.t;
       const gl = gensAt(r.id)[0];
-      if (gl) { const sz = 20 * u, gx = -rad - sz + 3 * u, gy = -rad - sz * 0.6; el('rect', { x: gx - 1.5 * u, y: gy - 1.5 * u, width: sz + 3 * u, height: sz + 3 * u, fill: '#000', stroke: '#fff', 'stroke-width': 1 * u }, g); el('image', { href: `portraits/${gl.portrait}.png`, x: gx, y: gy, width: sz, height: sz, style: 'image-rendering:pixelated' }, g); }
-      if (st.f) { const ft = el('text', { x: rad + 1 * u, y: -rad + 6 * u, 'font-size': 10 * u, 'font-weight': 900, fill: '#2a2521', stroke: '#fbf7ee', 'stroke-width': 3 * u, 'paint-order': 'stroke' }, g); ft.textContent = '▲'.repeat(st.f); }
-      if (showNames || CAPS.has(r.id) || goals.has(r.id) || r.id === S.sel) {
-        const nm = el('text', { y: rad + 12 * u, 'font-size': 11.5 * u, 'text-anchor': 'middle', class: 'nm', 'stroke-width': 3.5 * u }, g);
+      if (gl) { const sz = 18 * u, gx = -s - sz + 2 * u, gy = -s - sz * 0.55; el('rect', { x: gx - 1.5 * u, y: gy - 1.5 * u, width: sz + 3 * u, height: sz + 3 * u, fill: '#000', stroke: '#fff', 'stroke-width': 1 * u }, g); el('image', { href: pimg(gl), x: gx, y: gy, width: sz, height: sz, style: 'image-rendering:pixelated' }, g); }
+      if (zoomed || CAPS.has(r.id) || goals.has(r.id) || r.id === S.sel || nbSel.has(r.id)) {
+        const nm = el('text', { y: s * 0.85 + 12 * u + 3.2 * u * st.f * 0.8, 'font-size': 12 * u, 'text-anchor': 'middle', class: 'nm', 'stroke-width': 3.5 * u }, g);
         nm.textContent = r.n;
       }
     }
+  }
+  function popMarker(id, color) {
+    if (!SPEED || S.skip) return;
+    const u = upp(), c = el('circle', { cx: R[id].x, cy: R[id].y, r: 14 * u, fill: 'none', stroke: color, 'stroke-width': 5 * u }, gFx);
+    c.animate([{ r: 14 * u, opacity: 1 }, { r: 46 * u, opacity: 0 }], { duration: 600 * S.spd });
+    setTimeout(() => c.remove(), 650 * S.spd);
   }
 
   // ── UI ──
@@ -342,11 +410,43 @@
   const men = (n) => (n >= 10 ? `${Math.floor(n / 10)}만${n % 10 ? ' ' + (n % 10) + '천' : ''}` : `${n}천`) + ' 명';
   function renderTop() {
     $('yearT').textContent = `${year()}년`;
-    $('kingT').textContent = `${kingOf(S.P, year())} · ${S.yi + 1}/${D.YEARS.length}턴`;
-    $('grainT').parentNode.innerHTML = `곡식 <b id="grainT">${S.grain}</b>`;
-    $('apT').innerHTML = '명령 ' + Array.from({ length: S.apMax }, (_, i) => `<i class="${i < S.ap ? '' : 'off'}"></i>`).join('');
+    $('turnT').textContent = `${S.yi + 1}/${D.YEARS.length}턴`;
+    $('grainT').textContent = S.grain;
+    $('apT').innerHTML = `명령 <b>${S.ap}/${S.apMax}</b>`;
+    $('apT').classList.toggle('zero', S.ap === 0);
     const sd = D.SIDES[S.P];
-    $('goalT').innerHTML = `목표 <b>${sd.goal}</b> · <b>${FAC[S.P].cap === 'pyongyang' ? '평양' : R[FAC[S.P].cap].n}</b>을 지켜라`;
+    $('goalT').innerHTML = `${fname(S.P)} ${kingOf(S.P, year())} · 목표 <b>${sd.goal}</b> · <b>${R[FAC[S.P].cap].n}</b> 사수`;
+    renderAdvisor();
+  }
+  function advisorGen() { return Object.values(GEN).filter((g) => g.f === S.P && S.gl[g.id].st === 'ok').sort((a, b) => b.int - a.int)[0] || null; }
+  function advice() {
+    if (S.busy || S.over) return null;
+    const P = S.P, cap = FAC[P].cap, mine = regionsOf(P);
+    if (S.ap === 0) return { txt: '명령을 다 썼습니다. 턴을 넘기시지요', btn: '턴 종료', fn: () => endTurn() };
+    for (const pl of S.pending) if (own(pl.to) === P) {
+      const from = pickFrom(pl); if (!from) continue;
+      const p = odds((S.reg[from].t + pl.add) * gmod(leader(from)), defEff(pl.to) * gmod(leader(pl.to)));
+      if (p > 0.4 && S.grain >= 20) return { txt: `${R[pl.to].n}이 위험합니다 · ${pl.label} 공격 예고`, btn: '징병', fn: () => act('recruit', pl.to), focus: pl.to };
+    }
+    if (S.reg[cap].t <= 5 && S.grain >= 20) return { txt: `도읍 ${R[cap].n}의 병력이 적습니다`, btn: '징병', fn: () => act('recruit', cap), focus: cap };
+    let worst = null;
+    for (const id of mine) for (const n of NB[id]) { if (n.sea || own(n.id) === P || !hostile(own(n.id), P)) continue; const p = preview(n.id, id).p; if (p > 0.55 && (!worst || p > worst.p)) worst = { id, p, from: n.id }; }
+    if (worst && S.grain >= 20) return { txt: `${R[worst.id].n}이 ${fname(own(worst.from))}에 노출 (적 승률 ${Math.round(worst.p * 100)}%)`, btn: '징병', fn: () => act('recruit', worst.id), focus: worst.id };
+    let best = null; const goals = D.SIDES[P].wins.flat();
+    for (const id of mine) { if (id === cap || S.reg[id].t < 3) continue; for (const n of NB[id]) { if (own(n.id) === P || !hostile(P, own(n.id))) continue; const p = preview(id, n.id).p; const sc = p + (goals.includes(n.id) ? 0.1 : 0); if (p >= 0.6 && (!best || sc > best.sc)) best = { sc, p, src: id, dst: n.id }; } }
+    if (best) return { txt: `${R[best.dst].n} 공격 기회 · 승률 ${Math.round(best.p * 100)}% (${R[best.src].n}에서)`, btn: '공격', fn: () => { S.sel = best.dst; render(); openOdds(best.src, best.dst); }, focus: best.dst };
+    if (S.grain < 20) return { txt: '곡식이 모자랍니다', btn: '둔전', fn: () => act('farm') };
+    const fr = mine.filter((id) => NB[id].some((n) => !n.sea && own(n.id) !== P)).sort((a, b) => S.reg[b].t - S.reg[a].t)[0] || cap;
+    return { txt: `전선의 ${R[fr].n}에 병력을 모으시지요`, btn: '징병', fn: () => act('recruit', fr), focus: fr };
+  }
+  function renderAdvisor() {
+    const a = $('adv'); const ad = S && !S.over ? advice() : null;
+    if (!ad) { a.classList.add('off'); return; }
+    a.classList.remove('off');
+    const g = advisorGen();
+    a.innerHTML = `<img src="${g ? pimg(g) : pimg(genericGen(S.P))}"><span class="t"><b>${g ? g.name : '참모'}</b> ${ad.txt}</span><button id="advB">${ad.btn}</button>`;
+    $('advB').onclick = (e) => { e.stopPropagation(); ad.fn(); };
+    a.querySelector('.t').onclick = () => { if (ad.focus) { S.sel = ad.focus; S.mode = null; render(); flyVB(vbFor([ad.focus, ...NB[ad.focus].filter((n) => !n.sea).map((n) => n.id)]), 350); } };
   }
   function renderPanel() {
     const info = $('pInfo'), acts = $('pActs');
@@ -354,53 +454,50 @@
     $('farmB').disabled = S.ap < 1 || S.busy;
     $('endB').disabled = S.busy;
     $('endB').classList.toggle('pulse', S.ap === 0 && !S.busy);
+    const B = (label, sub, fn, dis, hot) => { const b = document.createElement('button'); b.className = 'act' + (hot ? ' hot' : ''); b.innerHTML = `${label}<small>${sub}</small>`; b.disabled = !!dis; b.onclick = fn; acts.appendChild(b); };
     if (!S.sel) {
-      info.innerHTML = `<div class="tip">${S.ap ? '<b>내 땅</b>을 눌러 징병·축성·진군, <b>적 땅</b>을 눌러 공격.' : '명령을 다 썼다. <b>턴 종료</b>를 눌러라.'}</div>`;
+      info.innerHTML = `<div class="tip">${S.busy ? '적이 움직이는 중…' : S.ap ? '성(숫자)을 눌러 명령하세요. 위의 참모 추천을 눌러도 됩니다.' : '명령을 다 썼습니다. <b>턴 종료</b>를 누르세요.'}</div>`;
+      acts.innerHTML = '<div class="ph"></div>';
       return;
     }
     const id = S.sel, st = S.reg[id], r = R[id];
     const tags = [];
     if (CAPS.has(id)) tags.push('도읍');
     if (D.SIDES[S.P].wins.flat().includes(id) && st.o !== S.P) tags.push('목표');
-    info.innerHTML = `<h3><span class="sw" style="background:${fcolor(st.o)}"></span>${r.n}<small style="font:600 12px Pretendard;color:#6b625a">${fname(st.o)}${tags.length ? ' · ' + tags.join(' · ') : ''}</small></h3>
-      <div class="meta">병력 ${st.t} (${men(st.t)}) · 성곽 ${st.f ? '▲'.repeat(st.f) : '없음'}${id === 'ansi' && S.ansi ? ' · 방어 ×2' : ''}</div>
-      ${(() => { const gs = gensAt(id); return gs.length ? `<div class="gens">${gs.map((g) => `<span class="gchip"><img src="portraits/${g.portrait}.png">${g.name}<small>무${g.war} 지${g.int} 통${g.lead}</small></span>`).join('')}</div>` : ''; })()}`;
+    const gs = gensAt(id);
+    info.innerHTML = `<div class="hl"><span class="sw" style="background:${fcolor(st.o)}"></span><b class="nm2">${r.n}</b><span class="tg">${fname(st.o)}${tags.length ? ' · ' + tags.join(' · ') : ''}</span><span class="nums">병 <b>${st.t}</b> · 성 <b>${st.f}</b>단${id === 'ansi' && S.ansi ? ' · 방어×2' : ''}</span></div>
+      <div class="chips">${gs.length ? gs.map((g) => `<span class="gchip"><img src="${pimg(g)}">${g.name}<small>통${g.lead}</small></span>`).join('') : `<span class="none">${st.o === S.P ? '장수 없음 · 진군하면 장수가 따라간다' : leader(id).name + ' 수비'}</span>`}</div>`;
     const noAp = S.ap < 1 || S.busy;
-    const B = (label, sub, fn, dis, hot) => { const b = document.createElement('button'); b.className = 'act' + (hot ? ' hot' : ''); b.innerHTML = `${label}<small>${sub}</small>`; b.disabled = !!dis; b.onclick = fn; acts.appendChild(b); };
     if (st.o === S.P) {
       if (S.mode === 'march') {
-        info.innerHTML += `<div class="tip" style="color:#b23a2a">점선으로 표시된 이웃 땅을 누르세요 (아군 땅이면 이동)</div>`;
+        info.querySelector('.chips').innerHTML = '<span class="none" style="color:#ff8a7a">밝은 점선 땅을 누르세요 · 아군 땅이면 이동</span>';
         B('취소', '진군 취소', () => { S.mode = null; render(); });
         return;
       }
       B('징병', '+5 · 곡식 20', () => act('recruit', id), noAp || S.grain < 20);
-      B('축성', st.f >= 3 ? '최대' : '▲+1 · 곡식 30', () => act('fort', id), noAp || S.grain < 30 || st.f >= 3);
-      B('진군', st.t > 1 ? `병력 ${st.t - 1} 출정` : '병력 부족', () => { S.mode = 'march'; render(); }, noAp || st.t < 2, true);
+      B('축성', st.f >= 3 ? '최대' : '성 +1단 · 곡식 30', () => act('fort', id), noAp || S.grain < 30 || st.f >= 3);
+      B('진군 ▶', st.t > 1 ? `병력 ${st.t - 1} 출정` : '병력 부족', () => { S.mode = 'march'; render(); flyVB(vbFor([id, ...NB[id].map((n) => n.id)]), 350); }, noAp || st.t < 2, true);
     } else {
       const srcs = NB[id].filter((n) => own(n.id) === S.P && S.reg[n.id].t > 1).map((n) => n.id);
-      if (!hostile(S.P, st.o)) {
-        info.innerHTML += `<div class="tip">${fname(st.o)}와는 지금 싸우지 않는다. 공격하면 전쟁이 시작된다.</div>`;
-      }
       if (srcs.length) {
         srcs.sort((a, b) => preview(b, id).p - preview(a, id).p);
-        for (const s of srcs.slice(0, 3)) {
-          const pv = preview(s, id);
-          B(`${R[s].n}에서`, `승률 ${Math.round(pv.p * 100)}%`, () => openOdds(s, id), noAp, pv.p >= 0.5);
-        }
-      } else info.innerHTML += `<div class="tip">붙어 있는 내 땅에 병력이 있어야 공격할 수 있다.</div>`;
+        for (const sx of srcs.slice(0, 3)) { const pv = preview(sx, id); B(`${R[sx].n}에서 공격`, `승률 ${Math.round(pv.p * 100)}%`, () => openOdds(sx, id), noAp, pv.p >= 0.5); }
+      } else acts.innerHTML = `<div class="ph">${hostile(S.P, st.o) ? '붙어 있는 내 성에 병력이 있어야 공격할 수 있다' : fname(st.o) + '와는 지금 싸우지 않는다'}</div>`;
     }
   }
-  function render() { renderTop(); drawCells(); drawLabels(); renderPanel(); $('jump').style.setProperty('--panelH', panelH() + 'px'); document.documentElement.style.setProperty('--panelH', panelH() + 'px'); }
+  function render() { renderTop(); drawCells(); drawLabels(); renderPanel(); document.documentElement.style.setProperty('--panelH', panelH() + 'px'); }
 
   async function onRegion(id) {
-    if (S.mode === 'march' && S.sel && S.sel !== id) {
+    if (S.mode === 'march' && S.sel) {
+      if (id === S.sel) { S.mode = null; render(); return; }
       const t = targetsFrom(S.sel).find((n) => n.id === id);
-      if (t) {
-        if (own(id) === S.P) return act('move', S.sel, id);
-        return openOdds(S.sel, id);
-      }
+      if (t) { if (own(id) === S.P) return act('move', S.sel, id); return openOdds(S.sel, id); }
+      toast(`대상이 아닙니다 · ${R[S.sel].n}과 붙은 땅만 (취소하려면 [취소])`); return;
     }
     S.sel = id; S.mode = null; render();
+    // keep the selection visible above the sheet
+    const rc = svg.getBoundingClientRect(), sy = (R[id].y - vb.y) / upp(), sx = (R[id].x - vb.x) / upp();
+    if (sy > rc.height - panelH() - 30 || sy < topH() + advH() + 20 || sx < 20 || sx > rc.width - 20) flyVB(vbFor([id, ...NB[id].filter((n) => !n.sea).map((n) => n.id)], { minW: vb.w }), 300);
   }
 
   function openOdds(src, dst) {
@@ -408,41 +505,70 @@
     const pct = Math.round(pv.p * 100);
     const mods = [];
     if (isSea(src, dst)) mods.push('바닷길 ×0.75');
-    if (d.f) mods.push(`성곽 ▲${d.f} 방어 ×${(1 + 0.35 * d.f).toFixed(2)}`);
+    if (d.f) mods.push(`성곽 ${d.f}단 방어 ×${(1 + 0.35 * d.f).toFixed(2)}`);
     if (CAPS.has(dst)) mods.push('도읍 방어 ×1.25');
+    mods.push(`통솔 보정 ${gmod(leader(src)).toFixed(2)} 대 ${gmod(leader(dst)).toFixed(2)}`);
     if (dst === 'ansi' && S.ansi) mods.push('안시성 결사항전 ×2');
-    if (!hostile(S.P, d.o)) mods.push(`${fname(d.o)}와 전쟁 시작`);
-    $('sheetBox').innerHTML = `<div class="k" style="font:800 12px Pretendard;color:#b4533c">진군 · 명령 1</div>
-      <div class="vs"><div class="side"><b>${R[src].n}</b><span>${pv.n} 출정</span></div><div class="x">⚔</div><div class="side"><b>${R[dst].n}</b><span>${fname(d.o)} ${d.t}</span></div></div>
+    const war = !hostile(S.P, d.o) ? `<div class="warn">${fname(d.o)}와 전쟁이 시작된다</div>` : '';
+    const la = leader(src), ld = leader(dst);
+    $('sheetBox').innerHTML = `<div class="k">공격 · 명령 1</div>
+      <div class="vs"><div class="side"><img class="pt" src="${pimg(la)}"><b>${R[src].n}</b><span>${la.name} · 병 ${pv.n}</span></div><div class="x">⚔</div><div class="side"><img class="pt" src="${pimg(ld)}"><b>${R[dst].n}</b><span>${ld.name} · 병 ${d.t}</span></div></div>
       <div class="big">${pct}%</div><div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="mods">이길 확률 · 실제 전력 ${pv.A.toFixed(1)} 대 ${pv.D.toFixed(1)}${mods.length ? '<br>' + mods.join(' · ') : ''}</div>
+      <div class="oddsline">이길 확률 · ${reasons(src, dst).join(' · ')} <button class="info" id="oInfo">ⓘ</button></div>
+      <div class="formula" id="oF">전력 ${pv.A.toFixed(1)} 대 ${pv.D.toFixed(1)} · 확률 = 공² ÷ (공² + 방²)<br>${mods.join(' · ')}</div>${war}
       <div class="btns three"><button id="oNo">취소</button><button id="oGo">자동 전투</button><button class="go" id="oMan">직접 지휘</button></div>`;
     $('sheet').classList.add('show');
+    $('oInfo').onclick = () => $('oF').classList.toggle('show');
     $('oNo').onclick = () => $('sheet').classList.remove('show');
     $('oGo').onclick = () => { $('sheet').classList.remove('show'); act('attack', src, dst); };
     $('oMan').onclick = () => { $('sheet').classList.remove('show'); act('attack', src, dst, true); };
   }
+  // 위험한 출정 확인
+  function riskOf(src, dst) {
+    const P = S.P;
+    if (src === FAC[P].cap) return `도읍 ${R[src].n}에 병력 1만 남습니다. ${R[src].n}을 잃으면 패배입니다.`;
+    if (S.pending.some((pl) => pl.to === src)) return `${R[src].n}은 적의 공격이 예고된 곳입니다. 비우면 빼앗깁니다.`;
+    const st = S.reg[src], keep = st.t; st.t = 1;
+    let worst = 0, by = null;
+    for (const n of NB[src]) { if (n.sea || n.id === dst || own(n.id) === P || !hostile(own(n.id), P)) continue; const p = preview(n.id, src).p; if (p > worst) { worst = p; by = n.id; } }
+    st.t = keep;
+    return worst > 0.75 && S.reg[by].t >= 8 ? `${R[src].n}을 비우면 ${R[by].n}의 적(병 ${S.reg[by].t})이 노립니다.` : null;
+  }
+  function confirmRisk(src, dst) {
+    const msg = AUTO ? null : riskOf(src, dst);
+    if (!msg) return Promise.resolve(true);
+    return new Promise((res) => {
+      $('sheetBox').className = 'box compact';
+      $('sheetBox').innerHTML = `<div class="k">잠깐!</div><div class="warnbig">${msg}</div><div class="btns"><button id="cNo">취소</button><button class="go" id="cYes">그래도 출정</button></div>`;
+      $('sheet').classList.add('show');
+      const fin = (v) => { $('sheet').classList.remove('show'); $('sheetBox').className = 'box'; res(v); };
+      $('cNo').onclick = () => fin(false); $('cYes').onclick = () => fin(true);
+    });
+  }
 
   async function animBattle(src, dst, color) {
-    if (!SPEED) return;
-    const u = upp();
-    const p = el('path', { d: arrowPath(src, dst).d, fill: 'none', stroke: color, 'stroke-width': 5, 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' }, gFx);
-    const len = p.getTotalLength(); p.style.strokeDasharray = len; p.style.strokeDashoffset = len;
-    p.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: 380, fill: 'forwards' });
-    await sleep(380);
+    if (!SPEED || S.skip) return;
+    const u = upp(), k = S.spd || 1;
+    const p = el('path', { d: arrowPath(src, dst).d, fill: 'none', stroke: color, 'stroke-width': 6, 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' }, gFx);
+    const p2 = el('path', { d: arrowPath(src, dst).d, fill: 'none', stroke: '#000', 'stroke-width': 9, 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke', opacity: 0.5 }, gFx);
+    gFx.insertBefore(p2, p);
+    const len = p.getTotalLength(); for (const q of [p, p2]) { q.style.strokeDasharray = len; q.style.strokeDashoffset = len; q.animate([{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: 600 * k, fill: 'forwards' }); }
+    await sleep(600 * k);
     const c = el('circle', { cx: R[dst].x, cy: R[dst].y, r: 10 * u, fill: 'none', stroke: color, 'stroke-width': 5 * u }, gFx);
-    c.animate([{ r: 10 * u, opacity: 1 }, { r: 40 * u, opacity: 0 }], { duration: 450 });
-    await sleep(420);
-    p.remove(); c.remove();
+    c.animate([{ r: 10 * u, opacity: 1 }, { r: 40 * u, opacity: 0 }], { duration: 400 * k });
+    await sleep(380 * k);
+    p.remove(); p2.remove(); c.remove();
   }
 
   async function act(kind, a, b, manual) {
     if (S.busy || S.over || S.ap < 1) return;
     if (kind === 'recruit') { S.grain -= 20; S.reg[a].t += 5; S.ap--; toast(`${R[a].n} 징병 +5`); }
-    else if (kind === 'fort') { S.grain -= 30; S.reg[a].f++; S.ap--; toast(`${R[a].n} 축성 ▲${S.reg[a].f}`); }
+    else if (kind === 'fort') { S.grain -= 30; S.reg[a].f++; S.ap--; toast(`${R[a].n} 성곽 ${S.reg[a].f}단`); }
     else if (kind === 'farm') { S.grain += 30; S.ap--; toast('둔전: 곡식 +30'); }
-    else if (kind === 'move') { const n = S.reg[a].t - 1; S.reg[a].t = 1; S.reg[b].t += n; S.ap--; moveGen(a, b); S.sel = b; S.mode = null; toast(`${R[a].n} → ${R[b].n} 병력 ${n} 이동`); }
+    else if ((kind === 'move' || kind === 'attack') && !(await confirmRisk(a, b))) { render(); return; }
+    if (kind === 'move') { const n = S.reg[a].t - 1; S.reg[a].t = 1; S.reg[b].t += n; S.ap--; moveGen(a, b); S.sel = b; S.mode = null; toast(`${R[a].n} → ${R[b].n} 병력 ${n} 이동`); }
     else if (kind === 'attack') {
+      if (S.ap < 1) return;
       const dOwner = own(b);
       if (!hostile(S.P, dOwner)) { if (dOwner === 'china') { S.warChina = true; if (S.allied && S.P === 'silla') { S.allied = false; toast('나당동맹이 깨졌다!', 'lose'); } else toast(`${S.chinaName}와 전쟁이 시작됐다`, 'lose'); } }
       S.ap--; S.busy = true; S.mode = null; render();
@@ -535,15 +661,21 @@
     const af = own(src), df = own(dst);
     const pv = preview(src, dst);
     if (pv.n < 1) return;
-    if (SPEED && (df === S.P || af === S.P)) { S.sel = null; render(); }
-    await animBattle(src, dst, fcolor(af));
+    const mineInv = df === S.P || af === S.P;
+    const k = S.spd || 1;
+    if (SPEED && !S.skip && mineInv) { S.sel = null; render(); await flyVB(vbFor([src, dst], { bottom: Math.round(H() * 0.42), minW: 620 }), 400 * k); }
+    if (mineInv || !S.skip) await animBattle(src, dst, fcolor(af));
     const manual = df === S.P ? await askDefend(src, dst, label || fname(af)) : false;
+    const before = S.reg[dst].t;
     const res = await battle(src, dst, manual);
     const who = label || fname(af);
-    if (df === S.P) toast(res.win ? `${who}, ${R[dst].n} 함락!` : `${R[dst].n}에서 ${who}를 막아냈다`, res.win ? 'lose' : 'win');
-    else toast(`${who} → ${R[dst].n}(${fname(df)}) ${res.win ? '점령' : '실패'}`);
+    if (df === S.P) {
+      toast(res.win ? `${who}, ${R[dst].n} 함락!` : `${R[dst].n}에서 ${who}를 막아냈다`, res.win ? 'lose' : 'win');
+      S.report.push(res.win ? { txt: `${R[dst].n} 함락 · ${who} · 병 −${before}`, id: dst, cls: 'lose' } : { txt: `${R[dst].n} 방어 성공 · 병 −${Math.max(0, before - S.reg[dst].t)}`, id: dst, cls: 'win' });
+    } else if (!S.skip) toast(`${who} → ${R[dst].n}(${fname(df)}) ${res.win ? '점령' : '실패'}`);
     drawCells(); drawLabels();
-    await sleep(250);
+    if (mineInv) popMarker(dst, res.win && df === S.P ? '#d81e1e' : '#7dff8a');
+    await sleep(S.skip ? 0 : (mineInv ? 550 : 200) * k);
   }
   // AI income: a pool per turn, pushed to the most threatened frontier regions
   const GROW = { silla: 1.1, baekje: 1.1, goguryeo: 1.0, china: 1.0 };
@@ -672,7 +804,7 @@
     return new Promise((done) => {
       const box = $('eventBox'); $('eventM').classList.add('show');
       const step = (n, title, a, b, lines, choices) => {
-        box.innerHTML = `<div class="k">622년 · 신라 이야기 ${n}/5</div><h2>${title}</h2>
+        box.innerHTML = `<div class="k">622년 · 신라 이야기 ${n}/5</div><h2>${title}</h2>${n === 4 ? '<div class="src">삼국유사 기록 · 선덕왕 즉위는 632년</div>' : ''}
           <div class="duo"><div><img src="portraits/${a}.png" alt=""><span>${PN[a]}</span></div><i>${b ? '·' : ''}</i>${b ? `<div><img src="portraits/${b}.png" alt=""><span>${PN[b]}</span></div>` : ''}</div>
           <div class="blog scene" id="scLog"></div><div class="bbtns" id="scBtns"></div>`;
         const log = $('scLog');
@@ -740,23 +872,41 @@
 
   async function endTurn() {
     if (S.busy || S.over) return;
-    S.busy = true; S.sel = null; S.mode = null; render();
-    toast('적의 차례');
+    S.busy = true; S.sel = null; S.mode = null; S.report = []; S.spd = 1; S.skip = false; render();
+    if (!AUTO) $('ebar').classList.add('show');
     const pend = S.pending; S.pending = [];
-    for (const pl of pend) { await runInvasion(pl); if (checkEnd()) return; }
+    for (const pl of pend) { await runInvasion(pl); if (checkEnd()) return ebarOff(); }
     const order = ['china', 'goguryeo', 'baekje', 'silla'].filter((f) => f !== S.P);
-    for (const f of order) { await aiFaction(f); if (checkEnd()) return; }
+    for (const f of order) { await aiFaction(f); if (checkEnd()) return ebarOff(); }
     if (S.allied) { const s = REG.find((r) => own(r.id) === 'silla' && NB[r.id].some((n) => own(n.id) === 'goguryeo' || own(n.id) === 'baekje')); if (s) S.reg[s.id].t += S.bond === 'full' ? 5 : 3; }
+    ebarOff();
     await runEvents('end'); if (S.over) return;
     if (S.yi >= D.YEARS.length - 1) { render(); finish('survive'); return; }
     S.yi++;
-    const n = regionsOf(S.P).length;
-    S.grain += 10 + 3 * n; S.ap = S.apMax; S.busy = false;
+    const n = regionsOf(S.P).length, inc = 10 + 3 * n;
+    S.grain += inc; S.ap = S.apMax; S.busy = false;
     syncGenerals();
     render();
-    toast(`${year()}년 · 곡식 +${10 + 3 * n}`);
+    if (!AUTO) await jump('home', 450);
     await runEvents('start');
+    await showReport(inc);
     render();
+  }
+  function ebarOff() { $('ebar').classList.remove('show'); }
+  $('ebFast').onclick = () => { if (S) { S.spd = 0.45; $('ebFast').classList.add('on'); } };
+  $('ebSkip').onclick = () => { if (S) { S.skip = true; ebarOff(); } };
+  function showReport(inc) {
+    if (AUTO) return Promise.resolve();
+    const lines = S.report.slice(0, 5);
+    return new Promise((res) => {
+      $('eventBox').innerHTML = `<div class="k">${year()}년 · 지난 턴 보고</div><h2>${lines.length ? (lines.some((l) => l.cls === 'lose') ? '성을 잃었습니다' : '모두 지켜냈습니다') : '조용한 한 해였습니다'}</h2>
+        <div class="rep">${lines.map((l, i) => `<button class="rl ${l.cls}" data-i="${i}">${l.txt}<span>보기 ›</span></button>`).join('')}
+        <div class="rl note">곡식 +${inc} · 명령 ${S.apMax}번 충전</div></div><button id="evOk">계속</button>`;
+      $('eventM').classList.add('show');
+      const fin = () => { $('eventM').classList.remove('show'); res(); };
+      $('evOk').onclick = fin;
+      $('eventBox').querySelectorAll('.rl[data-i]').forEach((b) => (b.onclick = () => { const id = lines[+b.dataset.i].id; fin(); S.sel = id; render(); flyVB(vbFor([id, ...NB[id].filter((n) => !n.sea).map((n) => n.id)]), 400); }));
+    });
   }
 
   // ── intro ──
@@ -830,7 +980,7 @@
   }
 
   // ── boot ──
-  window.__game = { get S() { return S; }, syncGenerals, render, leader, GEN, forceEnd, endTurn, act, preview, autoplay, start };
+  window.__game = { get S() { return S; }, R, syncGenerals, render, leader, GEN, forceEnd, endTurn, act, preview, autoplay, start };
   if (Q.has('r')) {
     try { const r = JSON.parse(atob(decodeURIComponent(Q.get('r')))); $('intro').classList.remove('show'); newGame(r.f in D.SIDES ? r.f : 'goguryeo'); render(); jump('home'); showResult(r, false); } catch (e) { intro(); }
   } else if (AUTO) {
