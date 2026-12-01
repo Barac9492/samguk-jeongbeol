@@ -6,6 +6,25 @@ window.GAME_DATA = {
     baekje: { name: '백제', color: '#4f78a8', cap: 'sabi' },
     china: { name: '수', color: '#7d5f8f', cap: 'changan' },
   },
+  // 장수: id, 이름, 나라, 활동 시작, 끝, 무력, 지력, 통솔 (활동 연도는 느슨한 근사)
+  GENERALS: [
+    ['yeongyang', '영양왕', 'goguryeo', 598, 618, 70, 78, 82],
+    ['euljimundeok', '을지문덕', 'goguryeo', 598, 622, 80, 96, 92],
+    ['yangmanchun', '양만춘', 'goguryeo', 631, 668, 84, 70, 90],
+    ['yeongaesomun', '연개소문', 'goguryeo', 642, 665, 94, 82, 90],
+    ['jinpyeong', '진평왕', 'silla', 598, 632, 62, 74, 76],
+    ['kimchunchu', '김춘추', 'silla', 630, 661, 42, 94, 72],
+    ['kimyusin', '김유신', 'silla', 629, 668, 90, 86, 96],
+    ['gwanchang', '관창', 'silla', 655, 660, 80, 38, 48],
+    ['uija', '의자왕', 'baekje', 630, 660, 74, 72, 76],
+    ['seongchung', '성충', 'baekje', 641, 656, 34, 92, 62],
+    ['gyebaek', '계백', 'baekje', 645, 660, 92, 66, 86],
+    ['heukchi', '흑치상지', 'baekje', 655, 668, 88, 74, 88],
+    ['yangdi', '수 양제', 'china', 604, 618, 58, 66, 60],
+    ['uzhongwen', '우중문', 'china', 604, 618, 76, 58, 72],
+    ['taizong', '당 태종', 'china', 618, 649, 86, 88, 96],
+    ['lishiji', '이세적', 'china', 620, 668, 84, 86, 92],
+  ],
   // playable sides: pitch + win/lose
   SIDES: {
     goguryeo: { pitch: '요동의 성벽으로 수·당 대군을 막고, 남으로 또는 서로 뻗어라.', wins: [['geumseong'], ['changan']], winNames: ['삼한 통일', '중원 정벌'], goal: '금성 또는 장안 점령', view: [120.3, 34.2, 131, 44.6] },

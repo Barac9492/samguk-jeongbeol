@@ -29,6 +29,7 @@
   for (const [a, b] of D.ADJ) { NB[a].push({ id: b, sea: false }); NB[b].push({ id: a, sea: false }); }
   for (const [a, b] of D.SEA) { NB[a].push({ id: b, sea: true }); NB[b].push({ id: a, sea: true }); }
   const CAPS = new Set(Object.values(FAC).map((f) => f.cap));
+  const GEN = Object.fromEntries(D.GENERALS.map(([id, name, f, from, to, war, int, lead]) => [id, { id, name, f, from, to, war, int, lead, portrait: id }]));
 
   // Voronoi cells via half-plane clipping in projected space
   const BB = [[X(105.5), Y(46.4)], [X(131.9), Y(46.4)], [X(131.9), Y(31.2)], [X(105.5), Y(31.2)]];
@@ -74,10 +75,37 @@
     S = {
       P, yi: 0, ap: 3, apMax: 3, grain: 50, chinaName: '수', allied: false, warChina: false,
       reg: Object.fromEntries(REG.map((r) => [r.id, { o: r.o, t: r.t, f: r.f }])),
+      gl: Object.fromEntries(Object.keys(GEN).map((id) => [id, { loc: null, st: 'wait' }])), duels: 0,
       pending: [], won: 0, lost: 0, taken: 0, sel: null, mode: null, over: null, ansi: false, busy: false,
     };
     window.__S = S;
   }
+
+  // ── generals ──
+  const genericGen = (f) => ({ id: null, name: `${fname(f)} 부장`, f, war: 55, int: 50, lead: 55, generic: true, portrait: null });
+  function gensAt(id) { const f = own(id); return Object.values(GEN).filter((g) => g.f === f && S.gl[g.id].st === 'ok' && S.gl[g.id].loc === id).sort((a, b) => b.lead - a.lead); }
+  const leader = (id) => gensAt(id)[0] || genericGen(own(id));
+  function bestSpot(f) { const ids = regionsOf(f); if (!ids.length) return null; return own(FAC[f].cap) === f ? FAC[f].cap : ids.reduce((a, b) => (S.reg[a].t >= S.reg[b].t ? a : b)); }
+  function syncGenerals() {
+    const y = year();
+    for (const g of Object.values(GEN)) {
+      const st = S.gl[g.id];
+      if (st.st === 'wait' && y >= g.from && y <= g.to) { const at = bestSpot(g.f); if (at) { st.st = 'ok'; st.loc = at; if (g.f === S.P && S.yi > 0) toast(`${g.name} 등장! (${R[at].n})`, 'win'); } }
+      else if (st.st === 'ok' && y > g.to) { st.st = 'gone'; st.loc = null; }
+      else if (st.st === 'ok' && own(st.loc) !== g.f) {
+        const nb = NB[st.loc].find((n) => own(n.id) === g.f && !n.sea);
+        const to = nb ? nb.id : bestSpot(g.f);
+        if (to && rng() < 0.8) st.loc = to; else { st.st = 'captured'; st.loc = null; toast(`${g.name} 사로잡힘`, g.f === S.P ? 'lose' : 'win'); }
+      }
+    }
+  }
+  function moveGen(src, dst) { const g = gensAt(src)[0]; if (g) S.gl[g.id].loc = dst; }
+  function aiPlaceGenerals(f) {
+    const gs = Object.values(GEN).filter((g) => g.f === f && S.gl[g.id].st === 'ok').sort((a, b) => b.lead - a.lead);
+    const front = regionsOf(f).filter((id) => NB[id].some((n) => !n.sea && hostile(f, own(n.id)))).sort((a, b) => S.reg[b].t - S.reg[a].t);
+    gs.forEach((g, i) => { if (front[i]) S.gl[g.id].loc = front[i]; });
+  }
+  const gmod = (g) => 0.8 + g.lead / 250;
 
   // ── combat ──
   const atkEff = (n, sea) => n * (sea ? 0.75 : 1);
@@ -91,7 +119,7 @@
   const isSea = (a, b) => NB[a].some((n) => n.id === b && n.sea);
   function preview(src, dst, n) {
     n = n ?? S.reg[src].t - 1;
-    const A = atkEff(n, isSea(src, dst)), Dd = defEff(dst);
+    const A = atkEff(n, isSea(src, dst)) * gmod(leader(src)), Dd = defEff(dst) * gmod(leader(dst));
     return { n, A, D: Dd, p: odds(A, Dd) };
   }
   function fight(src, dst, n, forceWin) {
@@ -101,6 +129,7 @@
     const attacker = a.o, defender = d.o;
     a.t -= pv.n;
     if (win) {
+      moveGen(src, dst);
       const rem = Math.sqrt(Math.max(pv.A * pv.A - pv.D * pv.D, (0.3 * pv.A) ** 2));
       d.o = attacker; d.t = Math.max(1, Math.round(rem * (pv.n / pv.A)));
       d.f = Math.max(0, d.f - 1);
@@ -112,7 +141,48 @@
     a.t = Math.max(a.t, attacker === a.o ? 1 : 0);
     if (attacker === S.P) { win ? (S.won++, S.taken++) : S.lost++; }
     if (defender === S.P) { win ? S.lost++ : S.won++; }
+    syncGenerals();
     return { win, p: pv.p, attacker, defender };
+  }
+  function applyManual(src, dst, n, res, p0) {
+    const a = S.reg[src], d = S.reg[dst], attacker = a.o, defender = d.o;
+    a.t -= n;
+    if (res.win) { moveGen(src, dst); d.o = attacker; d.t = Math.max(1, res.attLeft); d.f = Math.max(0, d.f - 1); }
+    else { d.t = Math.max(1, res.defLeft); a.t += res.attLeft; }
+    a.t = Math.max(a.t, 1);
+    if (attacker === S.P) { res.win ? (S.won++, S.taken++) : S.lost++; }
+    if (defender === S.P) { res.win ? S.lost++ : S.won++; }
+    if (res.duel && !res.duel.draw) { S.duels++; if (res.duel.captured && res.duel.loserGen) { S.gl[res.duel.loserGen].st = 'captured'; S.gl[res.duel.loserGen].loc = null; } }
+    syncGenerals();
+    return { win: res.win, p: p0, attacker, defender, manual: true };
+  }
+  // one entry point for every battle: auto (odds) or manual (tactical screen)
+  async function battle(src, dst, manual) {
+    if (!manual) return fight(src, dst);
+    const pv = preview(src, dst), af = own(src), df = own(dst);
+    const lg = (f) => ({ goguryeo: '#ff8a6a', silla: '#ffd84a', baekje: '#7ab4ff', china: '#d9a8ff' }[f]);
+    const res = await window.Battle.open({
+      rng, pside: af === S.P ? 'att' : 'def', place: R[dst].n, year: year(), fort: S.reg[dst].f, sea: isSea(src, dst), p: pv.p,
+      attGen: leader(src), defGen: leader(dst), attFac: af, defFac: df, attName: fname(af), defName: fname(df),
+      attColor: fcolor(af), defColor: fcolor(df), attColorL: lg(af), defColorL: lg(df), attTroops: pv.n, defTroops: S.reg[dst].t,
+    });
+    if (res.mode === 'auto') return fight(src, dst);
+    return applyManual(src, dst, pv.n, res, pv.p);
+  }
+  function askDefend(src, dst, who) {
+    if (AUTO || Q.has('nobattle')) return Promise.resolve(false);
+    return new Promise((res) => {
+      const pv = preview(src, dst), keep = Math.round((1 - pv.p) * 100);
+      const g = leader(src), mg = leader(dst);
+      $('sheetBox').innerHTML = `<div class="k">적의 침공</div>
+        <div class="vs"><div class="side">${g.portrait ? `<img class="pt" src="portraits/${g.portrait}.png">` : ''}<b>${who}</b><span>${R[src].n} · ${pv.n}</span></div><div class="x">⚔</div><div class="side">${mg.portrait ? `<img class="pt" src="portraits/${mg.portrait}.png">` : ''}<b>${R[dst].n}</b><span>${mg.name} · ${S.reg[dst].t}</span></div></div>
+        <div class="big">${keep}%</div><div class="bar"><i style="width:${keep}%"></i></div>
+        <div class="mods">막아낼 확률 (자동 전투)</div>
+        <div class="btns"><button id="dAuto">자동 전투</button><button class="go" id="dMan">직접 지휘</button></div>`;
+      $('sheet').classList.add('show');
+      $('dAuto').onclick = () => { $('sheet').classList.remove('show'); res(false); };
+      $('dMan').onclick = () => { $('sheet').classList.remove('show'); res(true); };
+    });
   }
 
   // ── map rendering ──
@@ -251,6 +321,8 @@
       if (r.id === FAC[S.P].cap) el('circle', { r: rad + 5 * u, fill: 'none', stroke: '#2a2521', 'stroke-width': 2.5 * u }, g);
       el('circle', { r: rad, fill: fcolor(st.o), stroke: '#fbf7ee', 'stroke-width': 2 * u }, g);
       const t = el('text', { y: 4.6 * u, 'font-size': 13 * u, 'text-anchor': 'middle', class: 'tr' }, g); t.textContent = st.t;
+      const gl = gensAt(r.id)[0];
+      if (gl) { const sz = 20 * u, gx = -rad - sz + 3 * u, gy = -rad - sz * 0.6; el('rect', { x: gx - 1.5 * u, y: gy - 1.5 * u, width: sz + 3 * u, height: sz + 3 * u, fill: '#000', stroke: '#fff', 'stroke-width': 1 * u }, g); el('image', { href: `portraits/${gl.portrait}.png`, x: gx, y: gy, width: sz, height: sz, style: 'image-rendering:pixelated' }, g); }
       if (st.f) { const ft = el('text', { x: rad + 1 * u, y: -rad + 6 * u, 'font-size': 10 * u, 'font-weight': 900, fill: '#2a2521', stroke: '#fbf7ee', 'stroke-width': 3 * u, 'paint-order': 'stroke' }, g); ft.textContent = '▲'.repeat(st.f); }
       if (showNames || CAPS.has(r.id) || goals.has(r.id) || r.id === S.sel) {
         const nm = el('text', { y: rad + 12 * u, 'font-size': 11.5 * u, 'text-anchor': 'middle', class: 'nm', 'stroke-width': 3.5 * u }, g);
@@ -291,7 +363,8 @@
     if (CAPS.has(id)) tags.push('도읍');
     if (D.SIDES[S.P].wins.flat().includes(id) && st.o !== S.P) tags.push('목표');
     info.innerHTML = `<h3><span class="sw" style="background:${fcolor(st.o)}"></span>${r.n}<small style="font:600 12px Pretendard;color:#6b625a">${fname(st.o)}${tags.length ? ' · ' + tags.join(' · ') : ''}</small></h3>
-      <div class="meta">병력 ${st.t} (${men(st.t)}) · 성곽 ${st.f ? '▲'.repeat(st.f) : '없음'}${id === 'ansi' && S.ansi ? ' · 방어 ×2' : ''}</div>`;
+      <div class="meta">병력 ${st.t} (${men(st.t)}) · 성곽 ${st.f ? '▲'.repeat(st.f) : '없음'}${id === 'ansi' && S.ansi ? ' · 방어 ×2' : ''}</div>
+      ${(() => { const gs = gensAt(id); return gs.length ? `<div class="gens">${gs.map((g) => `<span class="gchip"><img src="portraits/${g.portrait}.png">${g.name}<small>무${g.war} 지${g.int} 통${g.lead}</small></span>`).join('')}</div>` : ''; })()}`;
     const noAp = S.ap < 1 || S.busy;
     const B = (label, sub, fn, dis, hot) => { const b = document.createElement('button'); b.className = 'act' + (hot ? ' hot' : ''); b.innerHTML = `${label}<small>${sub}</small>`; b.disabled = !!dis; b.onclick = fn; acts.appendChild(b); };
     if (st.o === S.P) {
@@ -343,10 +416,11 @@
       <div class="vs"><div class="side"><b>${R[src].n}</b><span>${pv.n} 출정</span></div><div class="x">⚔</div><div class="side"><b>${R[dst].n}</b><span>${fname(d.o)} ${d.t}</span></div></div>
       <div class="big">${pct}%</div><div class="bar"><i style="width:${pct}%"></i></div>
       <div class="mods">이길 확률 · 실제 전력 ${pv.A.toFixed(1)} 대 ${pv.D.toFixed(1)}${mods.length ? '<br>' + mods.join(' · ') : ''}</div>
-      <div class="btns"><button id="oNo">취소</button><button class="go" id="oGo">공격</button></div>`;
+      <div class="btns three"><button id="oNo">취소</button><button id="oGo">자동 전투</button><button class="go" id="oMan">직접 지휘</button></div>`;
     $('sheet').classList.add('show');
     $('oNo').onclick = () => $('sheet').classList.remove('show');
     $('oGo').onclick = () => { $('sheet').classList.remove('show'); act('attack', src, dst); };
+    $('oMan').onclick = () => { $('sheet').classList.remove('show'); act('attack', src, dst, true); };
   }
 
   async function animBattle(src, dst, color) {
@@ -362,18 +436,18 @@
     p.remove(); c.remove();
   }
 
-  async function act(kind, a, b) {
+  async function act(kind, a, b, manual) {
     if (S.busy || S.over || S.ap < 1) return;
     if (kind === 'recruit') { S.grain -= 20; S.reg[a].t += 5; S.ap--; toast(`${R[a].n} 징병 +5`); }
     else if (kind === 'fort') { S.grain -= 30; S.reg[a].f++; S.ap--; toast(`${R[a].n} 축성 ▲${S.reg[a].f}`); }
     else if (kind === 'farm') { S.grain += 30; S.ap--; toast('둔전: 곡식 +30'); }
-    else if (kind === 'move') { const n = S.reg[a].t - 1; S.reg[a].t = 1; S.reg[b].t += n; S.ap--; S.sel = b; S.mode = null; toast(`${R[a].n} → ${R[b].n} 병력 ${n} 이동`); }
+    else if (kind === 'move') { const n = S.reg[a].t - 1; S.reg[a].t = 1; S.reg[b].t += n; S.ap--; moveGen(a, b); S.sel = b; S.mode = null; toast(`${R[a].n} → ${R[b].n} 병력 ${n} 이동`); }
     else if (kind === 'attack') {
       const dOwner = own(b);
       if (!hostile(S.P, dOwner)) { if (dOwner === 'china') { S.warChina = true; if (S.allied && S.P === 'silla') { S.allied = false; toast('나당동맹이 깨졌다!', 'lose'); } else toast(`${S.chinaName}와 전쟁이 시작됐다`, 'lose'); } }
       S.ap--; S.busy = true; S.mode = null; render();
       await animBattle(a, b, fcolor(S.P));
-      const res = fight(a, b);
+      const res = await battle(a, b, manual);
       S.busy = false;
       if (res.win) { toast(`승리! ${R[b].n} 점령 (승률 ${Math.round(res.p * 100)}%)`, 'win'); S.sel = b; }
       else { toast(`패배… ${R[b].n} 공격 실패 (승률 ${Math.round(res.p * 100)}%)`, 'lose'); S.sel = a; }
@@ -463,7 +537,8 @@
     if (pv.n < 1) return;
     if (SPEED && (df === S.P || af === S.P)) { S.sel = null; render(); }
     await animBattle(src, dst, fcolor(af));
-    const res = fight(src, dst);
+    const manual = df === S.P ? await askDefend(src, dst, label || fname(af)) : false;
+    const res = await battle(src, dst, manual);
     const who = label || fname(af);
     if (df === S.P) toast(res.win ? `${who}, ${R[dst].n} 함락!` : `${R[dst].n}에서 ${who}를 막아냈다`, res.win ? 'lose' : 'win');
     else toast(`${who} → ${R[dst].n}(${fname(df)}) ${res.win ? '점령' : '실패'}`);
@@ -487,7 +562,7 @@
   const AGGR = { silla: 0.45, baekje: 0.45, goguryeo: 0.4, china: 0.3 };
   async function aiFaction(f) {
     if (!regionsOf(f).length) return;
-    grow(f);
+    grow(f); aiPlaceGenerals(f);
     let best = null;
     for (const id of regionsOf(f)) {
       const st = S.reg[id]; if (st.t < 5) continue;
@@ -524,6 +599,10 @@
     { y: 618, ph: 'start', t: '당의 건국', real: '618년 수가 무너지고 이연(당 고조)이 당을 세웠다. 같은 해 고구려에서는 영류왕이 즉위했다.',
       game: () => '중원 병력 절반, 이제부터 상대는 당. 당은 해마다 강해진다. 장안을 노린다면 지금이다.',
       apply: () => { mul('china', 0.5); S.chinaName = '당'; } },
+    { y: 622, ph: 'start', t: '꿈을 산 누이', scene: true, pics: ['kimyusin', 'munhui', 'kimchunchu'],
+      real: '삼국유사에 따르면 김유신의 누이 문희가 언니 보희의 꿈을 비단 치마로 사고, 김유신이 일부러 김춘추의 옷고름을 밟아 문희와 맺어 주었다. 문희는 훗날 문명왕후, 아들 법민은 문무왕이 된다.',
+      game: () => (isP('silla') ? '' : '신라의 두 기둥이 손을 잡았다: 김유신·김춘추가 일찍 신라에 합류하고 금성 +4.'),
+      apply: () => { if (!isP('silla')) sistersBond('ai'); } },
     { y: 626, ph: 'start', t: '당 태종 즉위', real: '626년 현무문의 변으로 이세민이 권력을 잡아 당 태종이 되었다.',
       game: () => '당 국경 병력이 이제 해마다 두 배로 는다.', apply: () => {} },
     { y: 631, ph: 'start', t: '천리장성', real: '631년 고구려가 부여성에서 비사성까지 천리장성을 쌓기 시작했다. 공사는 16년 걸렸다.',
@@ -541,7 +620,7 @@
     { y: 645, ph: 'end', t: '토산이 무너지다', real: '안시성 앞에 당군이 쌓은 흙산이 무너지자 고구려군이 이를 빼앗았다. 당 태종은 추위 속에 철군했다.',
       game: () => '당 국경 병력 -30%.', apply: () => { S.ansi = false; for (const id of regionsOf('china')) if (NB[id].some((n) => own(n.id) !== 'china')) S.reg[id].t = Math.max(1, Math.round(S.reg[id].t * 0.7)); } },
     { y: 648, ph: 'start', t: '나당동맹', real: '648년 신라 김춘추가 당 태종을 만나 군사 동맹을 맺었다.',
-      game: () => (isP('silla') ? '당과 동맹: 당은 신라를 치지 않고, 매 턴 북쪽 국경에 원군 +3.' : isP('baekje') ? '신라 뒤에 당이 섰다. 이제 당도 백제의 적이다.' : '신라 뒤에 당이 섰다. 신라에 매 턴 원군.'),
+      game: () => (isP('silla') ? `당과 동맹: 당은 신라를 치지 않고, 매 턴 북쪽 국경에 원군 +${S.bond === 'full' ? '5 (김춘추의 외교)' : '3'}.` : isP('baekje') ? '신라 뒤에 당이 섰다. 이제 당도 백제의 적이다.' : '신라 뒤에 당이 섰다. 신라에 매 턴 원군.'),
       apply: () => { S.allied = true; if (isP('silla')) S.warChina = false; } },
     { y: 660, ph: 'start', t: '백제 멸망', real: '660년 소정방의 당군 13만과 김유신의 신라군 5만이 사비성을 함락했다. 황산벌에서는 계백의 5천 결사대가 맞섰다.',
       game: () => {
@@ -566,15 +645,93 @@
   ];
 
   function showEvent(ev) {
+    if (ev.scene && isP('silla')) return AUTO ? (sistersBond('full'), Promise.resolve()) : sistersScene();
     return new Promise((res) => {
       const g = ev.game();
       ev.apply();
       if (AUTO) { if (Q.has('verbose')) console.log('[event]', year(), ev.t, '|', g); res(); return; }
-      $('eventBox').innerHTML = `<div class="k">${year()}년 · 역사 카드</div><h2>${ev.t}</h2>
+      $('eventBox').innerHTML = `<div class="k">${year()}년 · 역사 카드</div><h2>${ev.t}</h2>${ev.pics ? `<div class="pics">${ev.pics.map((p) => `<img src="portraits/${p}.png" alt="">`).join('')}</div>` : ''}
         <div class="line"><b>실제 역사</b><span>${ev.real}</span></div>
         <div class="line g"><b>이번 판</b><span>${g}</span></div><button id="evOk">계속</button>`;
       $('eventM').classList.add('show');
       $('evOk').onclick = () => { $('eventM').classList.remove('show'); render(); res(); };
+    });
+  }
+  // ── 김유신·김춘추와 두 누이 (삼국유사 기이 「태종춘추공」) ──
+  function sistersBond(kind) {
+    const at = own('geumseong') === 'silla' ? 'geumseong' : regionsOf('silla')[0];
+    if (!at) return;
+    for (const id of ['kimyusin', 'kimchunchu']) if (S.gl[id].st === 'wait') { S.gl[id].st = 'ok'; S.gl[id].loc = at; }
+    if (kind === 'ai') { S.reg[at].t += 4; S.bond = 'ai'; return; }
+    S.bond = kind;
+    if (kind === 'full') { S.apMax = Math.max(S.apMax, 4); S.ap = S.apMax; }
+    else S.grain += 20;
+  }
+  const PN = { kimyusin: '김유신', kimchunchu: '김춘추', bohui: '보희', munhui: '문희', seondeok: '선덕왕' };
+  function sistersScene() {
+    return new Promise((done) => {
+      const box = $('eventBox'); $('eventM').classList.add('show');
+      const step = (n, title, a, b, lines, choices) => {
+        box.innerHTML = `<div class="k">622년 · 신라 이야기 ${n}/5</div><h2>${title}</h2>
+          <div class="duo"><div><img src="portraits/${a}.png" alt=""><span>${PN[a]}</span></div><i>${b ? '·' : ''}</i>${b ? `<div><img src="portraits/${b}.png" alt=""><span>${PN[b]}</span></div>` : ''}</div>
+          <div class="blog scene" id="scLog"></div><div class="bbtns" id="scBtns"></div>`;
+        const log = $('scLog');
+        const say = async (ls) => { for (const l of ls) { const d = document.createElement('div'); d.innerHTML = l; log.appendChild(d); await sleep(260); } };
+        return say(lines).then(() => new Promise((pick) => {
+          const bt = $('scBtns');
+          choices.forEach(([label, val], i) => { const x = document.createElement('button'); x.className = 'rb' + (i === 0 ? ' go' : ''); x.textContent = label; x.onclick = () => pick({ val, say }); bt.appendChild(x); });
+        }));
+      };
+      const finish = (kind, title, lines) => {
+        sistersBond(kind);
+        box.innerHTML = `<div class="k">622년 · 신라 이야기 5/5</div><h2>${title}</h2>
+          <div class="duo">${(kind === 'full' ? ['kimyusin', 'munhui', 'kimchunchu'] : ['kimyusin', 'kimchunchu']).map((p) => `<div><img src="portraits/${p}.png" alt=""><span>${PN[p]}</span></div>`).join('')}</div>
+          <div class="blog scene">${lines.map((l) => `<div>${l}</div>`).join('')}</div>
+          <div class="line g"><b>이번 판</b><span>${kind === 'full' ? '김유신·김춘추가 지금 금성에 합류. <b>매 턴 명령 4번</b>, 훗날 나당동맹 원군 +5.' : '김유신·김춘추가 지금 금성에 합류, 곡식 +20. (역사대로였다면 명령이 하나 더 늘었다)'}</span></div>
+          <button id="evOk">계속</button>`;
+        $('evOk').onclick = () => { $('eventM').classList.remove('show'); render(); done(); };
+      };
+      (async () => {
+        await step(1, '꿈 사고팔기', 'bohui', 'munhui', [
+          '<b>보희</b>: 꿈에 서악에 올라 오줌을 누었더니, 서울(경주)이 온통 잠겼어.',
+          '<b>문희</b>: 언니, 그 꿈 나한테 팔아.',
+        ], [['비단 치마를 주고 꿈을 산다', 1]]);
+        let r = await step(2, '옷고름', 'kimyusin', 'kimchunchu', [
+          '열흘 뒤 정월 오기일. 김유신이 집 앞에서 김춘추와 축국(공차기)을 한다.',
+          '공이 춘추의 발치로 굴러간다. 지금이다.',
+        ], [['춘추의 옷고름을 밟는다', 'hist'], ['그냥 공만 찬다', 'alt']]);
+        if (r.val === 'alt') {
+          await r.say(['<b>김유신</b>의 슛! 공이 담장을 넘어 이웃집 장독을 깼다.', '<b>김춘추</b>: 오늘 공 참 잘 차시오. (옷은 멀쩡히, 집으로 돌아갔다)']);
+          await sleep(900);
+          return finish('alt', '축국 명수 김유신', ['신라 축국 대회는 김유신의 승리.', '두 사람은 여전히 좋은 공차기 친구다.']);
+        }
+        await r.say(['툭. 춘추의 옷고름이 떨어졌다.', '<b>김유신</b>: 우리 집에 들어가 꿰매고 가시오.']);
+        await sleep(700);
+        r = await step(3, '누가 꿰매나', 'bohui', 'munhui', [
+          '<b>보희</b>: 어찌 사소한 일로 귀공자를 가까이하겠습니까.',
+          '언니는 사양했다. 바늘은 누가 드나?',
+        ], [['문희가 꿰맨다', 'hist'], ['보희를 다시 설득한다', 'alt']]);
+        if (r.val === 'alt') {
+          await r.say(['<b>김유신</b>: 누님, 한 땀만…', '<b>보희</b>가 마지못해 꿰맸다. 옷고름이 너무 단단히 붙어 춘추는 다시 올 핑계가 없었다.']);
+          await sleep(900);
+          return finish('alt', '너무 튼튼한 바느질', ['춘추의 옷고름은 백 년을 간다.', '그런데 이야기는 여기서 끝났다.']);
+        }
+        await r.say(['<b>문희</b>가 옷고름을 꿰맸다. 이후 춘추가 자주 드나들었다.']);
+        await sleep(700);
+        r = await step(4, '남산의 연기', 'seondeok', 'kimchunchu', [
+          '문희가 아이를 가졌다. <b>김유신</b>: 부모 몰래 아이를 가졌으니 누이를 태우겠다!',
+          '마당에 장작이 쌓이고, 연기가 오른다.',
+          '남산에 행차하던 <b>선덕왕</b>이 연기를 보고 사연을 들었다.',
+          '<b>선덕왕</b>: (춘추를 보며) 네가 한 짓이냐?',
+        ], [['얼굴이 붉어진다', 'hist'], ['모른 척한다', 'alt']]);
+        if (r.val === 'alt') { await r.say(['<b>선덕왕</b>: 그럼 장작을 더 쌓으라 할까?', '…춘추의 얼굴이 결국 붉어졌다.']); await sleep(500); }
+        await r.say(['<b>선덕왕</b>: 어서 가서 구하라. 서둘러 혼인시켜라.']);
+        await sleep(900);
+        finish('full', '두 기둥이 한 집안으로', [
+          '문희는 훗날 문명왕후가 되고, 아들 법민(626년생)은 문무왕이 된다.',
+          '김유신과 김춘추, 신라의 두 기둥이 한 집안이 되었다.',
+        ]);
+      })();
     });
   }
   async function runEvents(ph) {
@@ -589,12 +746,13 @@
     for (const pl of pend) { await runInvasion(pl); if (checkEnd()) return; }
     const order = ['china', 'goguryeo', 'baekje', 'silla'].filter((f) => f !== S.P);
     for (const f of order) { await aiFaction(f); if (checkEnd()) return; }
-    if (S.allied) { const s = REG.find((r) => own(r.id) === 'silla' && NB[r.id].some((n) => own(n.id) === 'goguryeo' || own(n.id) === 'baekje')); if (s) S.reg[s.id].t += 3; }
+    if (S.allied) { const s = REG.find((r) => own(r.id) === 'silla' && NB[r.id].some((n) => own(n.id) === 'goguryeo' || own(n.id) === 'baekje')); if (s) S.reg[s.id].t += S.bond === 'full' ? 5 : 3; }
     await runEvents('end'); if (S.over) return;
     if (S.yi >= D.YEARS.length - 1) { render(); finish('survive'); return; }
     S.yi++;
     const n = regionsOf(S.P).length;
     S.grain += 10 + 3 * n; S.ap = S.apMax; S.busy = false;
+    syncGenerals();
     render();
     toast(`${year()}년 · 곡식 +${10 + 3 * n}`);
     await runEvents('start');
@@ -614,7 +772,7 @@
   }
   async function start(f) {
     $('intro').classList.remove('show');
-    newGame(f);
+    newGame(f); syncGenerals();
     render(); jump('home');
     await runEvents('start');
     render();
@@ -646,7 +804,7 @@
   }
   async function autoplay(side, sd) {
     if (sd != null) seed = sd;
-    newGame(side);
+    newGame(side); syncGenerals();
     for (const ev of EVENTS) if (ev.y === year() && ev.ph === 'start') { ev.game(); ev.apply(); }
     while (!S.over) {
       botTurnActions(); if (S.over) break;
@@ -672,7 +830,7 @@
   }
 
   // ── boot ──
-  window.__game = { get S() { return S; }, forceEnd, endTurn, act, preview, autoplay, start };
+  window.__game = { get S() { return S; }, syncGenerals, render, leader, GEN, forceEnd, endTurn, act, preview, autoplay, start };
   if (Q.has('r')) {
     try { const r = JSON.parse(atob(decodeURIComponent(Q.get('r')))); $('intro').classList.remove('show'); newGame(r.f in D.SIDES ? r.f : 'goguryeo'); render(); jump('home'); showResult(r, false); } catch (e) { intro(); }
   } else if (AUTO) {

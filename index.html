@@ -9,7 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;700;900&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1">
+<link href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <svg id="map"></svg>
@@ -52,10 +53,21 @@
 </div>
 
 <div id="endM" class="modal"><div class="box result" id="endBox"></div></div>
+<div id="battle">
+  <div id="bTop"></div>
+  <div id="bField"><canvas id="bCv"></canvas></div>
+  <div id="bPanel">
+    <div id="bVs" class="vsrow"></div>
+    <div id="bMid" class="bmid"></div>
+    <div class="blog"><div id="bRound"></div><div id="bDefL"></div><div id="bAttL"></div><div id="bMsg"></div></div>
+    <div id="bBtns" class="bbtns"></div>
+  </div>
+</div>
 <div id="dbg"></div>
 
 <script src="base.js?v=1"></script>
 <script src="data.js?v=1"></script>
-<script src="game.js?v=1"></script>
+<script src="battle.js?v=2"></script>
+<script src="game.js?v=2"></script>
 </body>
 </html>
